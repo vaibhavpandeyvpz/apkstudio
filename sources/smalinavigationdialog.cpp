@@ -9,6 +9,9 @@
 #include <QSortFilterProxyModel>
 #include <QStringListModel>
 #include <QVBoxLayout>
+#include <QTreeWidget>
+#include <QHeaderView>
+#include <algorithm>
 
 SmaliNavigationDialog::SmaliNavigationDialog(Smali::Lookup lookup, QWidget *parent)
     : QDialog(parent), m_Lookup(lookup)
@@ -16,7 +19,7 @@ SmaliNavigationDialog::SmaliNavigationDialog(Smali::Lookup lookup, QWidget *pare
     resize(720, 420);
     auto layout = new QVBoxLayout(this);
     auto filter = new QLineEdit(this);
-    filter->setPlaceholderText(lookup == Smali::Lookup::Symbols ? tr("Filter symbols") : tr("Filter by file or code"));
+    filter->setPlaceholderText(lookup == Smali::Lookup::Symbols ? tr("Filter symbols") : tr("Filter results"));
     filter->setClearButtonEnabled(true);
     layout->addWidget(filter);
     m_Filter = new QSortFilterProxyModel(this);
@@ -62,6 +65,21 @@ SmaliNavigationDialog::SmaliNavigationDialog(Smali::Lookup lookup, QWidget *pare
     });
 }
 
+void SmaliNavigationDialog::showDiagnostics(const QList<Smali::Diagnostic> &problems)
+{
+    setWindowTitle(tr("Smali diagnostics"));
+    QList<SearchMatch> matches;
+    QStringList descriptions;
+    for (const auto &problem : problems) {
+        matches << problem.location;
+        descriptions << problem.message;
+    }
+    setMatches(matches, descriptions);
+    if (matches.isEmpty()) {
+        m_Status->setText(tr("No structural issues detected."));
+    }
+}
+
 void SmaliNavigationDialog::showSymbols(const QString &path, const QString &source)
 {
     setWindowTitle(tr("Go to symbol"));
@@ -75,14 +93,15 @@ void SmaliNavigationDialog::search(const QString &root, const QHash<QString, QSt
     m_Watcher.setFuture(Smali::search(root, buffers, symbol, m_Lookup));
 }
 
-void SmaliNavigationDialog::setMatches(const QList<SearchMatch> &matches)
+void SmaliNavigationDialog::setMatches(const QList<SearchMatch> &matches, const QStringList &descriptions)
 {
     m_Matches = matches;
     QStringList rows;
     const QDir root(m_Root);
     for (const auto &match : matches) {
-        const QString path = m_Lookup == Smali::Lookup::Symbols ? QString() : root.relativeFilePath(match.filePath) + ":";
-        rows << path + QString::number(match.lineNumber) + "    " + match.lineText.trimmed();
+        const QString path = m_Root.isEmpty() ? QString() : root.relativeFilePath(match.filePath) + ":";
+        const QString detail = descriptions.isEmpty() ? QString() : descriptions.at(rows.size()) + "    ";
+        rows << path + QString::number(match.lineNumber) + "    " + detail + match.lineText.trimmed();
     }
     m_Filter->setSourceModel(new QStringListModel(rows, this));
     refreshSelection();
@@ -102,4 +121,102 @@ void SmaliNavigationDialog::refreshSelection()
 SearchMatch SmaliNavigationDialog::selectedMatch() const
 {
     return m_Matches.value(m_Filter->mapToSource(m_List->currentIndex()).row());
+}
+
+CallHierarchyDialog::CallHierarchyDialog(const QString &root, const QHash<QString, QString> &buffers,
+                                         const QString &method, QWidget *parent)
+    : QDialog(parent), m_Root(root)
+{
+    setWindowTitle(tr("Call hierarchy"));
+    resize(840, 480);
+    auto layout = new QVBoxLayout(this);
+    auto title = new QLabel(method, this);
+    title->setTextFormat(Qt::PlainText);
+    title->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    title->setWordWrap(true);
+    layout->addWidget(title);
+    m_Tree = new QTreeWidget(this);
+    m_Tree->setHeaderLabels({tr("Method"), tr("Call site")});
+    m_Tree->header()->setSectionResizeMode(0, QHeaderView::Interactive);
+    m_Tree->setColumnWidth(0, 500);
+    m_Tree->setAlternatingRowColors(true);
+    m_Tree->setUniformRowHeights(true);
+    m_Tree->setExpandsOnDoubleClick(false);
+    layout->addWidget(m_Tree);
+    auto status = new QLabel(tr("Reading Smali calls..."), this);
+    layout->addWidget(status);
+    auto buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
+    auto open = buttons->addButton(tr("Open call site"), QDialogButtonBox::AcceptRole);
+    open->setEnabled(false);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(m_Tree, &QTreeWidget::itemExpanded, this, &CallHierarchyDialog::expand);
+    connect(m_Tree, &QTreeWidget::currentItemChanged, this, [open](QTreeWidgetItem *item) {
+        open->setEnabled(item && item->parent());
+    });
+    connect(m_Tree, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item) {
+        if (item->parent()) {
+            accept();
+        } else {
+            item->setExpanded(!item->isExpanded());
+        }
+    });
+    connect(this, &QDialog::rejected, &m_Watcher, &QFutureWatcherBase::cancel);
+    connect(&m_Watcher, &QFutureWatcherBase::finished, this, [this, method, status] {
+        if (m_Watcher.isCanceled()) {
+            return;
+        }
+        m_Graph = m_Watcher.result();
+        for (bool incoming : {true, false}) {
+            const int count = (incoming ? m_Graph.incoming : m_Graph.outgoing).count(method);
+            auto group = new QTreeWidgetItem(m_Tree, {(incoming ? tr("Callers (%1)") : tr("Callees (%1)")).arg(count)});
+            group->setData(0, Qt::UserRole, method);
+            group->setData(1, Qt::UserRole, incoming);
+            if (count) {
+                group->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+                group->setExpanded(true);
+            }
+        }
+        status->setText(tr("Expand a method to follow calls. Open a row to jump to the instruction."));
+    });
+    m_Watcher.setFuture(Smali::callGraph(root, buffers));
+}
+
+void CallHierarchyDialog::expand(QTreeWidgetItem *item)
+{
+    if (item->childCount()) {
+        return;
+    }
+    const bool incoming = item->data(1, Qt::UserRole).toBool();
+    const auto &edges = incoming ? m_Graph.incoming : m_Graph.outgoing;
+    auto indices = edges.values(item->data(0, Qt::UserRole).toString());
+    std::sort(indices.begin(), indices.end());
+    for (const int index : indices) {
+        const auto &call = m_Graph.sites.at(index);
+        const auto &method = incoming ? call.caller : call.callee;
+        bool cycle = false;
+        for (auto parent = item; parent; parent = parent->parent()) {
+            if (parent->data(0, Qt::UserRole).toString() == method) {
+                cycle = true;
+                break;
+            }
+        }
+        const auto location = QDir(m_Root).relativeFilePath(call.site.filePath) + ":" + QString::number(call.site.lineNumber);
+        auto child = new QTreeWidgetItem(item, {method + (cycle ? tr(" (recursive)") : QString()), location});
+        child->setData(0, Qt::UserRole, method);
+        child->setData(1, Qt::UserRole, incoming);
+        child->setData(0, Qt::UserRole + 1, index);
+        child->setToolTip(0, method.toHtmlEscaped());
+        child->setToolTip(1, location.toHtmlEscaped());
+        if (!cycle && edges.contains(method)) {
+            child->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+        }
+    }
+}
+
+SearchMatch CallHierarchyDialog::selectedMatch() const
+{
+    const auto item = m_Tree->currentItem();
+    return item && item->parent() ? m_Graph.sites.at(item->data(0, Qt::UserRole + 1).toInt()).site : SearchMatch{};
 }

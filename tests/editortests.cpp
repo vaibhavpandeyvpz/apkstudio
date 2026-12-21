@@ -1,6 +1,13 @@
 #include <QAction>
 #include <QFile>
 #include <QInputDialog>
+#include <QComboBox>
+#include <QDateTime>
+#include <QCompleter>
+#include "builddialog.h"
+#include "frameworkdialog.h"
+#include "binarysettingswidget.h"
+#include "toolupdates.h"
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
@@ -50,6 +57,212 @@ private slots:
     void init()
     {
         QSettings().clear();
+    }
+
+    void nativeSmaliAnalysis()
+    {
+        const auto path = temp.filePath("Code.smali");
+        const QString code = ".class public LCode;\n.field public arr:[I\n"
+            ".method public run()V\n.locals 1\n"
+            "const-string v0, \"goto :not_code\"\n"
+            "goto :done\n:done\nreturn-void\n.end method\n";
+        writeFile(path, code.toUtf8());
+        const auto valid = Smali::analyze(path, code);
+        QVERIFY(valid.diagnostics.isEmpty());
+        QVERIFY(valid.completions.contains("LCode;->run()V"));
+        QVERIFY(valid.completions.contains("arr:[I"));
+        QVERIFY(valid.completions.contains(":done"));
+        QVERIFY(Smali::completionPrefix("    # comment").isEmpty());
+        QVERIFY(Smali::completionPrefix("const-string v0, \"key").isEmpty());
+        QCOMPARE(Smali::completionPrefix("    invoke-vir"), "invoke-vir");
+        SourceCodeEdit editor;
+        QVERIFY(editor.open(path));
+        editor.appendPlainText(".method public run()V\n.locals 1\n.registers 2\ngoto :unknown\n");
+        const auto errors = editor.diagnostics();
+        QCOMPARE(errors.size(), 4);
+        QCOMPARE(errors.first().location.lineNumber, 11);
+        QCOMPARE(errors.last().message, "Unknown branch label");
+        QVERIFY(editor.extraSelections().size() >= errors.size());
+        editor.setPlainText(code);
+        QVERIFY(editor.diagnostics().isEmpty());
+        editor.show();
+        QTest::keyClick(&editor, Qt::Key_End, Qt::ControlModifier);
+        QTest::keyClicks(&editor, "    invoke-virt");
+        auto completer = editor.findChild<QCompleter *>();
+        QVERIFY(completer);
+        QCOMPARE(completer->currentCompletion(), "invoke-virtual");
+        QTest::keyClick(completer->popup(), Qt::Key_Return);
+        QVERIFY(editor.toPlainText().endsWith("    invoke-virtual"));
+    }
+
+    void callHierarchyTracksOverloadsAndCycles()
+    {
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+        const QString path = project.filePath("Caller.smali");
+        writeFile(path, ".class LCaller;\n");
+        const QString source = ".class LCaller;\n.method run()V\n"
+            "    invoke-static {}, LCaller;->run()V\n"
+            "    invoke-static {v0}, LCaller;->run(I)V # LCaller;->other()V\n"
+            "    # invoke-static {}, LCaller;->missing()V\n.end method\n"
+            ".method run(I)V\n    return-void\n.end method";
+        QCOMPARE(Smali::methodAt(source, 3, 2), "LCaller;->run()V");
+        QCOMPARE(Smali::methodAt(source, 4, 35), "LCaller;->run(I)V");
+        const auto graph = Smali::callGraph(project.path(), {{path, source}}).result();
+        QCOMPARE(graph.sites.size(), 2);
+        QCOMPARE(graph.incoming.count("LCaller;->run(I)V"), 1);
+        QCOMPARE(graph.outgoing.count("LCaller;->run()V"), 2);
+        CallHierarchyDialog dialog(project.path(), {{path, source}}, "LCaller;->run()V", nullptr);
+        auto tree = dialog.findChild<QTreeWidget *>();
+        QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 2, 3000);
+        auto outgoing = tree->topLevelItem(1);
+        QCOMPARE(outgoing->childCount(), 2);
+        QVERIFY(outgoing->child(0)->text(0).contains("recursive"));
+        tree->setCurrentItem(outgoing->child(1));
+        QCOMPARE(dialog.selectedMatch().lineNumber, 4);
+    }
+
+    void buildPresetsAndSettings()
+    {
+        const auto folder = temp.filePath("project");
+        BuildDialog dialog(folder, 3);
+        auto preset = dialog.findChild<QComboBox *>();
+        preset->setCurrentIndex(1);
+        auto boxes = dialog.findChildren<QCheckBox *>();
+        boxes.at(1)->setChecked(true);
+        boxes.at(2)->setChecked(true);
+        dialog.findChild<QLineEdit *>()->setText("--jobs 3 --no-crunch -o \"my app.apk\"");
+        QCOMPARE(dialog.arguments(), QStringList({"--jobs", "3", "--no-crunch", "-o", "my app.apk", "-f", "--debuggable"}));
+        QTimer::singleShot(0, &dialog, [] {
+            auto input = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+            QVERIFY(input);
+            input->setTextValue("Local build");
+            input->accept();
+        });
+        for (auto button : dialog.findChildren<QPushButton *>()) {
+            if (button->text() == "Save as...") {
+                button->click();
+            }
+        }
+        QCOMPARE(preset->currentText(), "Local build");
+        emit dialog.findChild<QDialogButtonBox *>()->accepted();
+        BuildDialog reopened(folder, 2);
+        QVERIFY(reopened.arguments().contains("--debug"));
+        QVERIFY(!reopened.arguments().contains("--debuggable"));
+        auto selected = reopened.findChild<QComboBox *>();
+        QCOMPARE(selected->currentText(), "Local build");
+        for (auto button : reopened.findChildren<QPushButton *>()) {
+            if (button->text() == "Delete") {
+                answer(QMessageBox::Yes);
+                button->click();
+            }
+        }
+        QCOMPARE(selected->count(), 2);
+        QVERIFY(QSettings().value("build_presets").toMap().isEmpty());
+        QVERIFY(QSettings().value("project_build_presets").toMap().isEmpty());
+        BuildDialog other(temp.filePath("other"), 3);
+        QVERIFY(other.arguments().isEmpty());
+        BinarySettingsWidget settings;
+        for (auto box : settings.findChildren<QCheckBox *>()) {
+            box->setChecked(false);
+        }
+        settings.save();
+        QVERIFY(!QSettings().value("check_tool_updates", true).toBool());
+        QVERIFY(reopened.arguments().contains("--use-aapt1"));
+        QVERIFY(other.arguments().isEmpty());
+    }
+
+    void frameworkCommands()
+    {
+        QCOMPARE(FrameworkDialog::arguments(3, false, true, {}), QStringList({"list-frameworks", "--all"}));
+        QCOMPARE(FrameworkDialog::arguments(3, true, false, {}), QStringList({"clean-frameworks"}));
+        QCOMPARE(FrameworkDialog::arguments(3, true, false, "my tag"),
+                 QStringList({"clean-frameworks", "--frame-tag", "my tag"}));
+        QCOMPARE(FrameworkDialog::arguments(2, false, false, {}), QStringList({"list-frameworks"}));
+        QCOMPARE(FrameworkDialog::arguments(2, true, false, {}), QStringList({"empty-framework-dir", "--force"}));
+        QVERIFY(FrameworkDialog::arguments(0, true, true, {}).isEmpty());
+    }
+
+    void cacheRequiresFreshListingAndConfirmation()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+#ifdef Q_OS_WIN
+        const auto java = dir.filePath("java.cmd");
+        writeFile(java, "@echo 1.apk\r\n");
+#else
+        const auto java = dir.filePath("java");
+        writeFile(java, "#!/bin/sh\necho 1.apk\n");
+        QVERIFY(QFile::setPermissions(java, QFile::ReadOwner | QFile::ExeOwner));
+#endif
+        const auto jar = dir.filePath("tool.jar");
+        writeFile(jar, "");
+        QSettings().setValue("java_exe", java);
+        QSettings().setValue("apktool_jar", jar);
+        QList<QStringList> commands;
+        QObject observer;
+        connect(ProcessOutput::instance(), &ProcessOutput::commandStarting, &observer,
+                [&](const QString &, const QStringList &args) { commands << args; });
+        FrameworkDialog dialog(3);
+        QPushButton *clear = nullptr;
+        QPushButton *refresh = nullptr;
+        for (auto button : dialog.findChildren<QPushButton *>()) {
+            if (button->text() == "Clear cache...") {
+                clear = button;
+            } else if (button->text() == "Refresh") {
+                refresh = button;
+            }
+        }
+        QVERIFY(refresh && clear);
+        QTRY_VERIFY(clear->isEnabled());
+        QCOMPARE(commands.size(), 1);
+        dialog.findChild<QComboBox *>()->setCurrentIndex(1);
+        QVERIFY(!clear->isEnabled());
+        QVERIFY(!refresh->isEnabled());
+        dialog.findChild<QLineEdit *>()->setText("sample");
+        refresh->click();
+        QTRY_VERIFY(clear->isEnabled());
+        QCOMPARE(commands.size(), 2);
+        answer(QMessageBox::Cancel);
+        clear->click();
+        QCOMPARE(commands.size(), 2);
+        answer(QMessageBox::Yes);
+        clear->click();
+        QTRY_VERIFY(clear->isEnabled());
+        QCOMPARE(commands.size(), 4);
+        QCOMPARE(commands.at(2).mid(3), QStringList({"clean-frameworks", "--frame-tag", "sample"}));
+        QCOMPARE(commands.at(3), commands.at(1));
+    }
+
+    void automaticUpdatePreference()
+    {
+        QWidget window;
+        ToolUpdates updates(&window);
+        QSettings settings;
+        settings.setValue("check_tool_updates", false);
+        updates.check({{"apktool", "3.0.0"}}, false);
+        QVERIFY(!settings.contains("last_tool_check"));
+        settings.setValue("check_tool_updates", true);
+        const auto last = QDateTime::currentSecsSinceEpoch() - 3600;
+        settings.setValue("last_tool_check", last);
+        updates.check({{"apktool", "3.0.0"}}, false);
+        QCOMPARE(settings.value("last_tool_check").toLongLong(), last);
+    }
+
+    void toolVersionFeeds()
+    {
+        using Tool = ToolDownloadWorker;
+        QCOMPARE(ToolUpdates::parseRelease(Tool::Apktool, R"({"tag_name":"v3.0.2"})", 0), QVersionNumber(3, 0, 2));
+        QVERIFY(ToolUpdates::parseRelease(Tool::Jadx, R"({"tag_name":"1.0","prerelease":true})", 0).isNull());
+        QVERIFY(ToolUpdates::parseRelease(Tool::UberApkSigner, "invalid", 0).isNull());
+        QVERIFY(ToolUpdates::version("1.10.0") > ToolUpdates::version("1.9.2"));
+        QCOMPARE(ToolUpdates::parseRelease(Tool::Java, "microsoft-jdk-21.0.5-linux microsoft-jdk-17.0.7-linux", 17),
+                 QVersionNumber(17, 0, 7));
+        const QByteArray xml = R"(<sdk><remotePackage path="platform-tools"><revision><major>38</major></revision>
+            <channelRef ref="channel-2"/></remotePackage><remotePackage path="platform-tools">
+            <revision><major>37</major><minor>0</minor><micro>2</micro></revision>
+            <channelRef ref="channel-0"/></remotePackage></sdk>)";
+        QCOMPARE(ToolUpdates::parseRelease(Tool::Adb, xml, 0), QVersionNumber(37, 0, 2));
     }
 
     void decompileOptions()
@@ -303,7 +516,7 @@ private slots:
         MainWindow window({});
         QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, project.path())));
         QTimer::singleShot(0, &window, [] {
-            auto input = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+            auto input = qobject_cast<BuildDialog *>(QApplication::activeModalWidget());
             QVERIFY(input);
             input->reject();
         });

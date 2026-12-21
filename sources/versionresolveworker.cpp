@@ -57,8 +57,15 @@ void VersionResolveWorker::resolve()
 #ifdef QT_DEBUG
             qDebug() << "Apktool returned" << result.output.first();
 #endif
-            emit versionResolved("apktool", result.output.first().trimmed());
-            found = true;
+            const QRegularExpression version(R"(^v?(\d+\.\d+(?:\.\d+)*)(?:[-+].*)?$)");
+            for (const auto &line : result.output) {
+                const auto match = version.match(line.trimmed());
+                if (match.hasMatch()) {
+                    emit versionResolved("apktool", match.captured(1));
+                    found = true;
+                    break;
+                }
+            }
         }
     }
     if (!found) {
@@ -95,6 +102,11 @@ void VersionResolveWorker::resolve()
 #ifdef QT_DEBUG
             qDebug() << "ADB returned" << result.output.first();
 #endif
+            // The first number is the ADB protocol, the second is the platform-tools release.
+            const auto release = QRegularExpression(R"((?:^|\n)Version (\d+\.\d+\.\d+))").match(result.output.join('\n'));
+            if (release.hasMatch()) {
+                emit versionResolved("platform_tools", release.captured(1));
+            }
             QRegularExpression regexp(REGEXP_ADB_VERSION);
             QRegularExpressionMatch match = regexp.match(result.output.first());
             if (match.hasMatch()) {
@@ -123,8 +135,8 @@ void VersionResolveWorker::resolve()
 #ifdef QT_DEBUG
             qDebug() << "Uber APK signer returned" << result.output.first();
 #endif
-            QRegularExpression regexp(REGEXP_UAS_VERSION);
-            QRegularExpressionMatch match = regexp.match(result.output.first());
+            QRegularExpression regexp(REGEXP_UAS_VERSION, QRegularExpression::MultilineOption);
+            QRegularExpressionMatch match = regexp.match(result.output.join('\n'));
             if (match.hasMatch()) {
                 emit versionResolved("uas", match.captured(1));
                 found = true;

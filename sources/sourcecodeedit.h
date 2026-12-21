@@ -2,6 +2,10 @@
 #define SOURCECODEEDIT_H
 
 #include <QPlainTextEdit>
+#include "smalinavigation.h"
+
+class QCompleter;
+class QTimer;
 
 class SourceCodeSidebarWidget;
 
@@ -20,12 +24,20 @@ public:
     static bool isTextFile(const QString &path);
     bool open(const QString &path);
     bool save();
+    void completeSmali();
+    QList<Smali::Diagnostic> diagnostics();
 protected:
     void keyPressEvent(QKeyEvent *event);
     void paintEvent(QPaintEvent *event);
     void resizeEvent(QResizeEvent *event);
     void wheelEvent(QWheelEvent *event);
 private:
+    void setupSmali();
+    void analyzeSmali();
+    QCompleter *m_Completer = nullptr;
+    QTimer *m_AnalysisTimer = nullptr;
+    QList<Smali::Diagnostic> m_Diagnostics;
+    QList<QTextEdit::ExtraSelection> m_Underlines;
     QString m_FilePath;
     bool m_Crlf = false;
     bool m_Utf8Bom = false;

@@ -24,6 +24,7 @@ public:
     explicit ToolDownloadWorker(ToolType tool, QObject *parent = nullptr);
     ~ToolDownloadWorker();
     void download();
+    static QString releaseRepository(ToolType tool);
 
 public slots:
     void abort();

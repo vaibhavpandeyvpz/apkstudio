@@ -70,12 +70,14 @@ set(SOURCES
     sources/apksignworker.cpp
     sources/appearancesettingswidget.cpp
     sources/binarysettingswidget.cpp
+    sources/builddialog.cpp
     sources/desktopdatabaseupdateworker.cpp
     sources/devicelistworker.cpp
     sources/deviceselectiondialog.cpp
     sources/findinfilesdialog.cpp
     sources/findreplacedialog.cpp
     sources/flickcharm.cpp
+    sources/frameworkdialog.cpp
     sources/hexedit.cpp
     sources/imageviewerwidget.cpp
     sources/keystoregeneratedialog.cpp
@@ -92,6 +94,7 @@ set(SOURCES
     sources/themedsyntaxhighlighter.cpp
     sources/tooldownloaddialog.cpp
     sources/tooldownloadworker.cpp
+    sources/toolupdates.cpp
     sources/versionresolveworker.cpp
 )
 
@@ -103,12 +106,14 @@ set(HEADERS
     sources/apksignworker.h
     sources/appearancesettingswidget.h
     sources/binarysettingswidget.h
+    sources/builddialog.h
     sources/desktopdatabaseupdateworker.h
     sources/devicelistworker.h
     sources/deviceselectiondialog.h
     sources/findinfilesdialog.h
     sources/findreplacedialog.h
     sources/flickcharm.h
+    sources/frameworkdialog.h
     sources/hexedit.h
     sources/imageviewerwidget.h
     sources/keystoregeneratedialog.h
@@ -127,6 +132,7 @@ set(HEADERS
     sources/themedsyntaxhighlighter.h
     sources/tooldownloaddialog.h
     sources/tooldownloadworker.h
+    sources/toolupdates.h
     sources/versionresolveworker.h
 )
 

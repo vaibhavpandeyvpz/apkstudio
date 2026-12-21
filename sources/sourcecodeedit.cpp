@@ -1,4 +1,8 @@
 #include <QApplication>
+#include <QAbstractItemView>
+#include <QCompleter>
+#include <QStringListModel>
+#include <QTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -97,6 +101,7 @@ void SourceCodeEdit::handleCursorPositionChanged()
         selection.cursor.clearSelection();
         selections.append(selection);
     }
+    selections.append(m_Underlines);
     setExtraSelections(selections);
 }
 
@@ -113,6 +118,10 @@ void SourceCodeEdit::handleUpdateRequest(const QRect &rect, const int column)
 
 void SourceCodeEdit::handleTextChanged()
 {
+    if (m_AnalysisTimer) {
+        m_Underlines.clear();
+        m_AnalysisTimer->start();
+    }
     handleCursorPositionChanged();
     handleBlockCountChanged(0);
 }
@@ -163,6 +172,17 @@ void SourceCodeEdit::keyPressEvent(QKeyEvent *event)
     }
     const auto modifiers = event->modifiers();
     const int key = event->key();
+    if (m_Completer) {
+        if (m_Completer->popup()->isVisible() && (key == Qt::Key_Enter || key == Qt::Key_Return
+                || key == Qt::Key_Tab || key == Qt::Key_Backtab || key == Qt::Key_Escape)) {
+            event->ignore();
+            return;
+        }
+        if (key == Qt::Key_Space && modifiers == Qt::ControlModifier) {
+            completeSmali();
+            return;
+        }
+    }
     if (key == Qt::Key_U && (modifiers == Qt::ControlModifier
             || modifiers == (Qt::ControlModifier | Qt::ShiftModifier))) {
         transformText(modifiers == Qt::ControlModifier);
@@ -225,6 +245,16 @@ void SourceCodeEdit::keyPressEvent(QKeyEvent *event)
         break;
     }
     QPlainTextEdit::keyPressEvent(event);
+    if (m_Completer && !modifiers.testFlag(Qt::ControlModifier) && !modifiers.testFlag(Qt::AltModifier)
+            && (!event->text().isEmpty() || key == Qt::Key_Backspace)) {
+        const auto current = textCursor();
+        const auto prefix = Smali::completionPrefix(current.block().text().left(current.positionInBlock()));
+        if (prefix.size() >= 3 && !prefix.endsWith(';')) {
+            completeSmali();
+        } else {
+            m_Completer->popup()->hide();
+        }
+    }
 }
 
 void SourceCodeEdit::moveCursor(const bool end)
@@ -311,6 +341,9 @@ bool SourceCodeEdit::open(const QString &path)
         ThemedSyntaxHighlighter::definitions(QFileInfo(path).suffix().toLower()),
         document());
     m_FilePath = path;
+    if (path.endsWith(".smali", Qt::CaseInsensitive)) {
+        setupSmali();
+    }
     return true;
 }
 
@@ -335,6 +368,85 @@ void SourceCodeEdit::resizeEvent(QResizeEvent *event)
     QPlainTextEdit::resizeEvent(event);
     QRect rect = contentsRect();
     m_Sidebar->setGeometry(QRect(rect.left(), rect.top(), m_Sidebar->sizeHint().width(), rect.height()));
+}
+
+void SourceCodeEdit::setupSmali()
+{
+    m_Completer = new QCompleter(this);
+    m_Completer->setModel(new QStringListModel(m_Completer));
+    m_Completer->setWidget(this);
+    m_Completer->setModelSorting(QCompleter::CaseSensitivelySortedModel);
+    m_Completer->setWrapAround(false);
+    connect(m_Completer, qOverload<const QString &>(&QCompleter::activated), this, [this](const QString &text) {
+        auto cursor = textCursor();
+        const auto prefix = Smali::completionPrefix(cursor.block().text().left(cursor.positionInBlock()));
+        if (text.startsWith(prefix)) {
+            cursor.insertText(text.mid(prefix.size()));
+            setTextCursor(cursor);
+        }
+    });
+    m_AnalysisTimer = new QTimer(this);
+    m_AnalysisTimer->setInterval(400);
+    m_AnalysisTimer->setSingleShot(true);
+    connect(m_AnalysisTimer, &QTimer::timeout, this, &SourceCodeEdit::analyzeSmali);
+    analyzeSmali();
+}
+
+void SourceCodeEdit::completeSmali()
+{
+    if (!m_Completer || isReadOnly()) {
+        return;
+    }
+    const auto cursor = textCursor();
+    const QString before = cursor.block().text().left(cursor.positionInBlock());
+    const auto prefix = Smali::completionPrefix(before);
+    if (prefix.isEmpty() && !before.trimmed().isEmpty()) {
+        m_Completer->popup()->hide();
+        return;
+    }
+    m_Completer->setCompletionPrefix(prefix);
+    if (m_Completer->completionCount() == 0 ||
+            (m_Completer->completionCount() == 1 && m_Completer->currentCompletion() == prefix)) {
+        m_Completer->popup()->hide();
+        return;
+    }
+    m_Completer->popup()->setCurrentIndex(m_Completer->completionModel()->index(0, 0));
+    auto rect = cursorRect();
+    rect.setWidth(qBound(240, m_Completer->popup()->sizeHintForColumn(0) + 32, 620));
+    m_Completer->complete(rect);
+}
+
+void SourceCodeEdit::analyzeSmali()
+{
+    m_AnalysisTimer->stop();
+    const auto result = Smali::analyze(m_FilePath, toPlainText());
+    auto model = static_cast<QStringListModel *>(m_Completer->model());
+    if (model->stringList() != result.completions) {
+        model->setStringList(result.completions);
+    }
+    m_Diagnostics = result.diagnostics;
+    m_Underlines.clear();
+    for (const auto &problem : m_Diagnostics) {
+        const auto &match = problem.location;
+        const auto block = document()->findBlockByNumber(match.lineNumber - 1);
+        QTextEdit::ExtraSelection mark;
+        mark.cursor = QTextCursor(block);
+        mark.cursor.setPosition(block.position() + match.matchStart);
+        mark.cursor.setPosition(mark.cursor.position() + match.matchLength, QTextCursor::KeepAnchor);
+        mark.format.setUnderlineStyle(QTextCharFormat::SpellCheckUnderline);
+        mark.format.setUnderlineColor(QColor(Qt::red));
+        mark.format.setToolTip(problem.message);
+        m_Underlines.append(mark);
+    }
+    handleCursorPositionChanged();
+}
+
+QList<Smali::Diagnostic> SourceCodeEdit::diagnostics()
+{
+    if (m_AnalysisTimer && m_AnalysisTimer->isActive()) {
+        analyzeSmali();
+    }
+    return m_Diagnostics;
 }
 
 bool SourceCodeEdit::save()

@@ -41,7 +41,7 @@ QLayout *BinarySettingsWidget::buildForm()
     label->setTextInteractionFlags(Qt::TextBrowserInteraction);
     label->setTextFormat(Qt::RichText);
     layout->addRow("", child);
-    layout->addRow(tr("Use AAPT2?"), m_CheckAapt2 = new QCheckBox(this));
+    layout->addRow(tr("Use AAPT2 (Apktool 2)"), m_CheckAapt2 = new QCheckBox(this));
     layout->addRow(tr("Jadx"), m_EditJadxExe = new QLineEdit(this));
     child = new QHBoxLayout();
     child->addWidget(button = new QPushButton(tr("Browse"), this));
@@ -70,6 +70,9 @@ QLayout *BinarySettingsWidget::buildForm()
     label->setTextFormat(Qt::RichText);
     layout->addRow("", child);
     QSettings settings;
+    layout->addRow(tr("Updates"), m_Updates = new QCheckBox(tr("Check daily for tool updates"), this));
+    m_Updates->setChecked(settings.value("check_tool_updates", true).toBool());
+    m_Updates->setToolTip(tr("Fetch public release information without downloading or replacing tools."));
     auto adb = settings.value("adb_exe").toString();
     if (adb.isEmpty()) {
         m_EditAdbExe->setText(ProcessUtils::adbExe());
@@ -172,6 +175,8 @@ void BinarySettingsWidget::save()
     settings.setValue("apktool_jar", m_EditApktoolJar->text());
     settings.setValue("jadx_exe", m_EditJadxExe->text());
     settings.setValue("java_exe", m_EditJavaExe->text());
+    settings.setValue("check_tool_updates", m_Updates->isChecked());
+    settings.setValue("use_aapt2", m_CheckAapt2->isChecked());
     settings.setValue("java_heap", m_SpinJavaHeap->value());
     settings.setValue("uas_jar", m_EditUberApkSignerJar->text());
     settings.sync();

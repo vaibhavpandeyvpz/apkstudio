@@ -86,6 +86,7 @@ private:
     QTabWidget *m_TabEditors;
     QMap<QString, QString> m_UpdatedVersions;
     int m_VersionCheck = 0;
+    class ToolUpdates *m_ToolUpdates;
     QWidget *buildCentralWidget();
     QDockWidget *buildConsoleDock();
     QDockWidget *buildFilesDock();
@@ -105,6 +106,7 @@ private:
     void goBack();
     QString projectForFile(const QString &path) const;
     void updateBuildActions();
+    int apktoolMajor() const;
     void refreshToolVersions();
 private slots:
     void handleActionAbout();

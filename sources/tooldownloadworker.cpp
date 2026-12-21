@@ -269,6 +269,16 @@ void ToolDownloadWorker::download()
     }, Qt::QueuedConnection);
 }
 
+QString ToolDownloadWorker::releaseRepository(ToolType tool)
+{
+    switch (tool) {
+    case Apktool: return "iBotPeaches/Apktool";
+    case Jadx: return "skylot/jadx";
+    case UberApkSigner: return "patrickfav/uber-apk-signer";
+    default: return {};
+    }
+}
+
 QString ToolDownloadWorker::getDownloadUrl()
 {
     QString platform;
@@ -298,14 +308,14 @@ QString ToolDownloadWorker::getDownloadUrl()
     }
         
     case Apktool:
-        return getLatestGitHubRelease("iBotPeaches/Apktool", "apktool.*\\.jar$");
+        return getLatestGitHubRelease(releaseRepository(m_Tool), "apktool.*\\.jar$");
         
     case Jadx:
     {
-        QString url = getLatestGitHubRelease("skylot/jadx", QString("jadx-.*-%1\\.zip$").arg(platform));
+        QString url = getLatestGitHubRelease(releaseRepository(m_Tool), QString("jadx-.*-%1\\.zip$").arg(platform));
         if (url.isEmpty()) {
             // Fallback to generic zip
-            url = getLatestGitHubRelease("skylot/jadx", "jadx-.*\\.zip$");
+            url = getLatestGitHubRelease(releaseRepository(m_Tool), "jadx-.*\\.zip$");
         }
         return url;
     }
@@ -322,7 +332,7 @@ QString ToolDownloadWorker::getDownloadUrl()
     }
     
     case UberApkSigner:
-        return getLatestGitHubRelease("patrickfav/uber-apk-signer", "uber-apk-signer.*\\.jar$");
+        return getLatestGitHubRelease(releaseRepository(m_Tool), "uber-apk-signer.*\\.jar$");
     }
     
     return QString();

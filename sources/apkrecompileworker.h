@@ -2,17 +2,17 @@
 #define APKRECOMPILEWORKER_H
 
 #include <QObject>
+#include <QStringList>
 
 class ApkRecompileWorker : public QObject
 {
     Q_OBJECT
 public:
-    explicit ApkRecompileWorker(const QString &folder, bool aapt2, const QString &extraArguments = QString(), QObject *parent = nullptr);
+    explicit ApkRecompileWorker(const QString &folder, const QStringList &arguments, QObject *parent = nullptr);
     void recompile();
 private:
-    bool m_Aapt2;
     QString m_Folder;
-    QString m_ExtraArguments;
+    QStringList m_Arguments;
 signals:
     void finished();
     void recompileFailed(const QString &folder);

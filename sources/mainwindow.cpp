@@ -35,14 +35,17 @@
 #include "apkdecompileworker.h"
 #include "apkrecompileworker.h"
 #include "apksignworker.h"
+#include "builddialog.h"
 #include "desktopdatabaseupdateworker.h"
 #include "deviceselectiondialog.h"
 #include "findinfilesdialog.h"
 #include "findreplacedialog.h"
+#include "frameworkdialog.h"
 #include "hexedit.h"
 #include "imageviewerwidget.h"
 #include "tooldownloaddialog.h"
 #include "tooldownloadworker.h"
+#include "toolupdates.h"
 #include "versionresolveworker.h"
 #include "mainwindow.h"
 #include "settingsdialog.h"
@@ -66,7 +69,7 @@
 #define WINDOW_HEIGHT 600
 
 MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
-    : QMainWindow(parent), m_FindReplaceDialog(nullptr), m_FindInFilesDialog(nullptr)
+    : QMainWindow(parent), m_FindReplaceDialog(nullptr), m_FindInFilesDialog(nullptr), m_UpdatedVersions(versions)
 {
     addDockWidget(Qt::LeftDockWidgetArea, m_DockProject = buildProjectsDock());
     addDockWidget(Qt::LeftDockWidgetArea, m_DockFiles = buildFilesDock());
@@ -75,6 +78,12 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
     // Install event filter to sync menu action when toolbar is hidden/shown via context menu
     m_MainToolBar->installEventFilter(this);
     setCentralWidget(buildCentralWidget());
+    m_ToolUpdates = new ToolUpdates(this);
+    auto updateTimer = new QTimer(this);
+    const auto check = [this] { m_ToolUpdates->check(m_UpdatedVersions, false); };
+    connect(updateTimer, &QTimer::timeout, this, check);
+    updateTimer->start(60 * 60 * 1000);
+    QTimer::singleShot(3000, this, check);
     setMenuBar(buildMenuBar());
     setMinimumSize(WINDOW_WIDTH, WINDOW_HEIGHT);
     setStatusBar(buildStatusBar(versions));
@@ -323,6 +332,16 @@ QMenuBar *MainWindow::buildMenuBar()
         action->setEnabled(false);
         m_SmaliActions << action;
     };
+    auto complete = edit->addAction(tr("Complete Smali"), QKeySequence(Qt::CTRL | Qt::Key_Space), this, [this] {
+        if (auto editor = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget())) {
+            editor->setFocus();
+            editor->completeSmali();
+        }
+    });
+    complete->setEnabled(false);
+    m_SmaliActions << complete;
+    addNavigation(tr("Smali diagnostics..."), Qt::CTRL | Qt::SHIFT | Qt::Key_M, Smali::Lookup::Diagnostics);
+    addNavigation(tr("Call hierarchy..."), Qt::CTRL | Qt::ALT | Qt::Key_H, Smali::Lookup::Calls);
     addNavigation(tr("Go to symbol..."), Qt::CTRL | Qt::SHIFT | Qt::Key_O, Smali::Lookup::Symbols);
     addNavigation(tr("Go to definition"), Qt::Key_F12, Smali::Lookup::Definition);
     addNavigation(tr("Find references"), Qt::SHIFT | Qt::Key_F12, Smali::Lookup::References);
@@ -372,9 +391,16 @@ QMenuBar *MainWindow::buildMenuBar()
     m_ActionInstall1->setEnabled(false);
     project->addSeparator();
     project->addAction(tr("Install framework"), this, &MainWindow::handleActionInstallFramework);
+    project->addAction(tr("Framework cache..."), this, [this] {
+        FrameworkDialog(apktoolMajor(), this).exec();
+    });
     auto help = menubar->addMenu(tr("Help"));
     help->addAction(tr("About"), this, &MainWindow::handleActionAbout);
     help->addAction(tr("Documentation"), this, &MainWindow::handleActionDocumentation);
+    help->addAction(tr("Check for tool updates..."), this, [this] {
+        statusBar()->showMessage(tr("Checking for tool updates..."), 4000);
+        m_ToolUpdates->check(m_UpdatedVersions, true);
+    });
     help->addSeparator();
     auto feedback = help->addMenu(tr("Feedback"));
     feedback->addAction(tr("Say Thanks"), this, &MainWindow::handleActionSayThanks);
@@ -600,6 +626,11 @@ void MainWindow::updateBuildActions()
     m_ActionBuild2->setEnabled(enabled);
 }
 
+int MainWindow::apktoolMajor() const
+{
+    return ToolUpdates::version(m_UpdatedVersions.value("apktool")).majorVersion();
+}
+
 void MainWindow::handleActionBuild()
 {
     const QString folder = activeProjectFolder();
@@ -608,24 +639,12 @@ void MainWindow::handleActionBuild()
         QMessageBox::information(this, tr("Build"), tr("Select a project folder containing apktool.yml."));
         return;
     }
-    QSettings settings;
-    auto appt2 = settings.value("use_aapt2", true).toBool();
-    
-    // Ask for extra arguments (optional)
-    bool ok;
-    const QString extraArgs = QInputDialog::getText(this,
-                                                    tr("Extra arguments"),
-                                                    tr("Enter additional apktool arguments (optional):\nSeparate multiple arguments with spaces.\nExample: --force-all --no-res"),
-                                                    QLineEdit::Normal,
-                                                    QString(),
-                                                    &ok);
-    if (!ok) {
+    BuildDialog options(folder, apktoolMajor(), this);
+    if (options.exec() != QDialog::Accepted) {
         return;
     }
-    const QString extraArguments = extraArgs.trimmed();
-    
     auto thread = new QThread();
-    auto worker = new ApkRecompileWorker(folder, appt2, extraArguments);
+    auto worker = new ApkRecompileWorker(folder, options.arguments());
     worker->moveToThread(thread);
     connect(worker, &ApkRecompileWorker::recompileFailed, this, &MainWindow::handleRecompileFailed);
     connect(worker, &ApkRecompileWorker::recompileFinished, this, &MainWindow::handleRecompileFinished);
@@ -755,7 +774,9 @@ void MainWindow::navigateSmali(Smali::Lookup lookup)
         return;
     }
     SmaliNavigationDialog dialog(lookup, this);
-    if (lookup == Smali::Lookup::Symbols) {
+    if (lookup == Smali::Lookup::Diagnostics) {
+        dialog.showDiagnostics(edit->diagnostics());
+    } else if (lookup == Smali::Lookup::Symbols) {
         dialog.showSymbols(edit->filePath(), edit->toPlainText());
     } else {
         const QString root = projectForFile(edit->filePath());
@@ -765,9 +786,11 @@ void MainWindow::navigateSmali(Smali::Lookup lookup)
         }
         auto cursor = edit->textCursor();
         cursor.setPosition(cursor.selectionStart());
-        const QString symbol = Smali::symbolAt(edit->toPlainText(), cursor.blockNumber() + 1, cursor.positionInBlock());
+        const auto lookupAt = lookup == Smali::Lookup::Calls ? Smali::methodAt : Smali::symbolAt;
+        const QString symbol = lookupAt(edit->toPlainText(), cursor.blockNumber() + 1, cursor.positionInBlock());
         if (symbol.isEmpty()) {
-            statusBar()->showMessage(tr("Place the cursor on a Smali class, method or field name."), 6000);
+            statusBar()->showMessage(lookup == Smali::Lookup::Calls ? tr("Place the cursor inside a method or on an invocation.")
+                : tr("Place the cursor on a Smali class, method or field name."), 6000);
             return;
         }
         QHash<QString, QString> buffers;
@@ -776,6 +799,13 @@ void MainWindow::navigateSmali(Smali::Lookup lookup)
             if (tab && tab->filePath().endsWith(".smali", Qt::CaseInsensitive)) {
                 buffers.insert(QFileInfo(tab->filePath()).absoluteFilePath(), tab->toPlainText());
             }
+        }
+        if (lookup == Smali::Lookup::Calls) {
+            CallHierarchyDialog calls(root, buffers, symbol, this);
+            if (calls.exec() == QDialog::Accepted && !openMatch(calls.selectedMatch())) {
+                statusBar()->showMessage(tr("The file changed. Run the search again."), 6000);
+            }
+            return;
         }
         dialog.search(root, buffers, symbol);
     }

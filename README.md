@@ -33,7 +33,11 @@ Open-source, cross platform [Qt6](https://www.qt.io/) based IDE for reverse-engi
 - **Framework support** - Install and use manufacturer-specific framework files (e.g., HTC, LG, Samsung) with optional tagging for decompiling and recompiling APKs
 - **Command-line APK opening** - Open APK files directly from the file system via "Open with" context menu or command-line arguments
 - **Extra apktool arguments** - Provide additional command-line arguments (e.g., `--force-all`, `--no-res`) for decompile and recompile operations
-- **Smali navigation** - Browse symbols, jump to definitions and find references across DEX folders
+- **Smali editing** - Get completions and structural diagnostics directly in the editor
+- **Smali navigation** - Browse symbols, jump to definitions, find references and follow calls across DEX folders
+- **Build presets** - Save named build options and reuse them across projects
+- **Framework cache** - Preview and clear cached frameworks with confirmation
+- **Tool updates** - Get automatic notifications or check manually from Help
 - **Java source options** - Choose JADX deobfuscation, show inconsistent code or pass additional JADX arguments
 - **Optional Git snapshot** - Start tracking changes from the first decode of a new project
 - **Search functionality** - Quick search in open files and project tree to find items by name
@@ -60,12 +64,31 @@ Open a `.smali` file and use the **Edit** menu or right-click in the editor.
 
 | Command | Shortcut | What it does |
 | --- | --- | --- |
+| Complete Smali | Ctrl+Space | Suggest instructions, directives, labels and descriptors from the current file. |
+| Smali diagnostics | Ctrl+Shift+M | Filter issues and jump to the affected line. |
+| Call hierarchy | Ctrl+Alt+H | Explore callers and callees and open the exact invocation. |
 | Go to symbol | Ctrl+Shift+O | Filter the current file's class, fields and methods. |
 | Go to definition | F12 | Jump to a class or member declaration in the open project. |
 | Find references | Shift+F12 | List uses of a class or member in the open project. |
 | Go back | Alt+Left | Return to the previous search or navigation position in an open tab. |
 
 For `Lpkg/Example;->run(I)V`, place the cursor on `Example` to look up the class or on `run` to look up that exact overload. Searches include unsaved edits and skip comments and quoted strings. Definition lookup expects the usual class filename (`Example.smali`) for files that are not open. It matches descriptors directly and does not resolve inherited members or external libraries.
+
+Suggestions also appear as you type. Accept one with Enter or Tab, or dismiss it with Escape. The editor underlines malformed or duplicate declarations, missing method boundaries, invalid register declarations and unresolved branch labels. These checks cover common structural mistakes. Rebuild to run the full assembler.
+
+For the call hierarchy, place the cursor on a method name or inside its body. Expand a caller or callee to follow further calls. Recursive paths stop at the repeated method. The hierarchy reads explicit Smali invocations, including unsaved edits. It cannot infer calls through reflection or runtime dispatch.
+
+### Building and managing frameworks
+
+Choose **Project → Build** to start from the default options or a clean rebuild. You can force recompilation, enable debugging, skip bitmap optimization and supply extra arguments. Double-quote values containing spaces. **Save as...** creates or replaces a named preset in local settings. The last preset used for a build is remembered per project. One-time edits leave saved presets unchanged.
+
+**Project → Framework cache...** lists the default cache shared by projects. Refresh the list after changing the scope, then review the selection before confirming removal. Apktool 3 supports untagged, tagged and all frameworks. Apktool 2 clears the entire cache. Reinstall custom frameworks as needed through **Project → Install framework**.
+
+### Checking for tool updates
+
+**Help → Check for tool updates...** compares detected versions against public releases for Apktool, JADX, Uber APK Signer, Android Platform Tools and the Microsoft OpenJDK build in the installed Java feature line. Update notifications link to release pages. APK Studio does not automatically replace installed tools.
+
+Daily background checks are enabled by default. Turn them off under **Settings → Binaries → Updates**. Checks request public release information from GitHub, Google and Microsoft. Project files, local paths and installed version numbers stay on your computer.
 
 ### Import options
 

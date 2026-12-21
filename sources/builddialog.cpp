@@ -1,0 +1,137 @@
+#include "builddialog.h"
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFormLayout>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QProcess>
+#include <QPushButton>
+#include <QSettings>
+
+BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *parent)
+    : QDialog(parent), m_Major(apktoolMajor)
+{
+    setWindowTitle(tr("Build %1").arg(QDir(folder).dirName()));
+    setMinimumWidth(460);
+    auto form = new QFormLayout(this);
+    auto row = new QHBoxLayout;
+    m_Presets = new QComboBox(this);
+    m_Presets->addItem(tr("Default"));
+    m_Presets->addItem(tr("Clean rebuild"), QVariantMap{{"force", true}});
+    const auto saved = QSettings().value("build_presets").toMap();
+    for (auto it = saved.cbegin(); it != saved.cend(); ++it) {
+        m_Presets->addItem(it.key(), it.value());
+    }
+    row->addWidget(m_Presets, 1);
+    auto save = new QPushButton(tr("Save as..."), this);
+    m_Remove = new QPushButton(tr("Delete"), this);
+    row->addWidget(save);
+    row->addWidget(m_Remove);
+    form->addRow(tr("Preset"), row);
+    form->addRow(tr("Options"), m_Force = new QCheckBox(tr("Rebuild all sources and resources"), this));
+    form->addRow(QString(), m_Debug = new QCheckBox(tr("Make application debuggable"), this));
+    form->addRow(QString(), m_NoCrunch = new QCheckBox(tr("Skip bitmap optimization"), this));
+    form->addRow(tr("Extra arguments"), m_Extra = new QLineEdit(this));
+    m_Extra->setPlaceholderText(tr("Optional, e.g. --jobs 4"));
+    m_Debug->setEnabled(m_Major >= 2);
+    if (!m_Debug->isEnabled()) {
+        m_Debug->setToolTip(tr("Detect the Apktool version in Settings before using this option."));
+    }
+    auto buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
+    buttons->addButton(tr("Build"), QDialogButtonBox::AcceptRole)->setDefault(true);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, folder] {
+        auto last = QSettings().value("project_build_presets").toMap();
+        last.insert(folder, m_Presets->currentText());
+        QSettings().setValue("project_build_presets", last);
+        accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(save, &QPushButton::clicked, this, &BuildDialog::savePreset);
+    connect(m_Remove, &QPushButton::clicked, this, &BuildDialog::removePreset);
+    const auto name = QSettings().value("project_build_presets").toMap().value(folder).toString();
+    m_Presets->setCurrentIndex(qMax(0, m_Presets->findText(name)));
+    loadPreset(m_Presets->currentIndex());
+    connect(m_Presets, &QComboBox::currentIndexChanged, this, &BuildDialog::loadPreset);
+}
+
+void BuildDialog::loadPreset(int index)
+{
+    const auto data = m_Presets->itemData(index).toMap();
+    m_Force->setChecked(data.value("force").toBool());
+    m_Debug->setChecked(data.value("debug").toBool());
+    m_NoCrunch->setChecked(data.value("no_crunch").toBool());
+    m_Extra->setText(data.value("extra").toString());
+    m_Remove->setEnabled(index >= 2);
+}
+
+void BuildDialog::savePreset()
+{
+    const auto name = QInputDialog::getText(this, tr("Save build preset"), tr("Name"),
+        QLineEdit::Normal, m_Remove->isEnabled() ? m_Presets->currentText() : QString()).trimmed();
+    if (name.isEmpty()) {
+        return;
+    }
+    const int index = m_Presets->findText(name, Qt::MatchFixedString);
+    if (index == 0 || index == 1) {
+        QMessageBox::information(this, tr("Build preset"), tr("Choose a different name for a custom preset."));
+        return;
+    }
+    if (index >= 0 && QMessageBox::question(this, tr("Replace preset"), tr("Replace %1?").arg(name),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
+    const QVariantMap data{{"force", m_Force->isChecked()}, {"debug", m_Debug->isChecked()},
+                           {"no_crunch", m_NoCrunch->isChecked()}, {"extra", m_Extra->text()}};
+    auto saved = QSettings().value("build_presets").toMap();
+    if (index >= 0) {
+        saved.insert(m_Presets->itemText(index), data);
+        m_Presets->setItemData(index, data);
+        m_Presets->setCurrentIndex(index);
+    } else {
+        saved.insert(name, data);
+        m_Presets->addItem(name, data);
+        m_Presets->setCurrentIndex(m_Presets->count() - 1);
+    }
+    QSettings().setValue("build_presets", saved);
+}
+
+void BuildDialog::removePreset()
+{
+    const auto name = m_Presets->currentText();
+    if (QMessageBox::question(this, tr("Delete preset"), tr("Delete %1 from your presets?").arg(name),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
+    auto saved = QSettings().value("build_presets").toMap();
+    saved.remove(name);
+    QSettings().setValue("build_presets", saved);
+    auto last = QSettings().value("project_build_presets").toMap();
+    last.removeIf([&name](const auto &it) { return it.value().toString() == name; });
+    QSettings().setValue("project_build_presets", last);
+    const int index = m_Presets->currentIndex();
+    m_Presets->setCurrentIndex(0);
+    m_Presets->removeItem(index);
+}
+
+QStringList BuildDialog::arguments() const
+{
+    auto args = QProcess::splitCommand(m_Extra->text());
+    if (m_Force->isChecked() && !args.contains("-f") && !args.contains("--force") && !args.contains("--force-all")) {
+        args << "-f";
+    }
+    if (m_Debug->isEnabled() && m_Debug->isChecked() && !args.contains("--debug") && !args.contains("--debuggable")) {
+        args << (m_Major >= 3 ? "--debuggable" : "--debug");
+    }
+    if (m_NoCrunch->isChecked() && !args.contains("--no-crunch")) {
+        args << "--no-crunch";
+    }
+    if (m_Major == 2 && !QSettings().value("use_aapt2", true).toBool()
+            && !args.contains("--use-aapt1") && !args.contains("--use-aapt2")) {
+        args << "--use-aapt1";
+    }
+    return args;
+}
