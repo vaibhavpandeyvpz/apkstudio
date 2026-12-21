@@ -21,10 +21,17 @@ class FindInFilesDialog : public QDialog
     Q_OBJECT
 public:
     explicit FindInFilesDialog(MainWindow *parent = nullptr);
+    void showReplacement();
     void setSearchRoot(const QString &rootPath);
 private:
     MainWindow *m_MainWindow;
     QLineEdit *m_EditSearch;
+    QLineEdit *m_Replacement;
+    QPushButton *m_Apply;
+    QCheckBox *m_ReplaceMode;
+    QHash<QString, QByteArray> m_Snapshots;
+    void applyReplacements();
+    QString readText(const QString &path, bool *bom = nullptr) const;
     QCheckBox *m_CheckCase;
     QCheckBox *m_CheckWhole;
     QCheckBox *m_CheckRegexp;

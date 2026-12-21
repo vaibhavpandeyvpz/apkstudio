@@ -2,6 +2,9 @@
 #define SOURCECODEEDIT_H
 
 #include <QPlainTextEdit>
+#include <QPointer>
+#include <QMap>
+#include <QTextBlock>
 #include "smalinavigation.h"
 
 class QCompleter;
@@ -27,20 +30,57 @@ public:
     void applyAppearance();
     void completeSmali();
     void toggleComment();
+    void share(SourceCodeEdit *original);
+    SourceCodeEdit *source() { return m_Original ? m_Original.data() : this; }
+    void toggleFold(int line = -1);
+    void unfoldAll();
+    void toggleBookmark(int line = -1);
+    void nextBookmark(bool previous);
+    void addCursor(int direction);
+    void selectNextOccurrence();
+    bool editCursors(int key, const QString &text = {}, bool select = false);
+    int cursorCount() const { return m_Cursors.size() + 1; }
+    void setMapVisible(bool on);
+    void setGuidesVisible(bool on);
+    const QMap<int, QString> &outline() const { return m_Outline; }
+    bool reload();
+    void persistBookmarks();
     void setOverview(const Smali::Overview &overview, bool showCounts);
     int lensHeight(const QTextBlock &block) const;
     QString hoverText(int line, int column) const;
 signals:
+    void structureChanged();
+    void diagnosticsChanged();
     void referencesRequested(const QString &symbol);
 public:
     QList<Smali::Diagnostic> diagnostics();
 protected:
+    bool eventFilter(QObject *object, QEvent *event) override;
     bool viewportEvent(QEvent *event) override;
+    void insertFromMimeData(const QMimeData *data) override;
     void keyPressEvent(QKeyEvent *event) override;
     void paintEvent(QPaintEvent *event);
     void resizeEvent(QResizeEvent *event);
     void wheelEvent(QWheelEvent *event);
 private:
+    friend class SourceCodeSidebarWidget;
+    QPointer<SourceCodeEdit> m_Original;
+    QTimer *m_StructureTimer = nullptr;
+    QWidget *m_Map = nullptr;
+    bool m_Guides = true;
+    bool m_ApplyingFolds = false;
+    QMap<int, int> m_Folds;
+    QMap<int, QString> m_Outline;
+    QHash<int, int> m_Pairs;
+    QList<QTextCursor> m_Folded, m_Bookmarks, m_Cursors;
+    void setupFeatures();
+    void rebuildStructure();
+    void applyFolds();
+    void revealCursor();
+    void decorate(QList<QTextEdit::ExtraSelection> &selections);
+    void drawGuides(QPainter &painter);
+    void drawMap();
+    void toggleCursor(const QTextCursor &cursor);
     bool pairCharacter(QKeyEvent *event);
     Smali::Overview m_Overview;
     bool m_ShowCounts = false;

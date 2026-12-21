@@ -1,4 +1,5 @@
 #include <QAction>
+#include <QMenu>
 #include <QElapsedTimer>
 #include <QProgressDialog>
 #include "manifest.h"
@@ -740,6 +741,268 @@ private slots:
         QCOMPARE(edit.toPlainText(), "a1 a2");
     }
 
+    void editorFoldsMarksAndCursors()
+    {
+        QTemporaryDir folder;
+        const auto path = folder.filePath("Main.smali");
+        writeFile(path, ".class LMain;\n.method f()V\n.locals 1\nconst-string v0, \"(\"\nreturn-void\n.end method\n");
+        SourceCodeEdit editor;
+        QVERIFY(editor.open(path));
+        editor.resize(680, 410);
+        editor.show();
+        editor.gotoLine(2);
+        editor.toggleFold();
+        QVERIFY(!editor.document()->findBlockByNumber(2).isVisible());
+        QVERIFY(editor.document()->findBlockByNumber(6).isVisible());
+        QVERIFY(!editor.document()->isModified());
+        editor.gotoLine(4);
+        QVERIFY(editor.textCursor().block().isVisible());
+        editor.toggleBookmark();
+        editor.gotoLine(1);
+        editor.nextBookmark(false);
+        QCOMPARE(editor.textCursor().blockNumber(), 3);
+        SourceCodeEdit reopened;
+        QVERIFY(reopened.open(path));
+        reopened.nextBookmark(true);
+        QCOMPARE(reopened.textCursor().blockNumber(), 3);
+        auto cursor = editor.textCursor();
+        cursor.setPosition(editor.document()->findBlockByNumber(1).position() + 9);
+        editor.setTextCursor(cursor);
+        QVERIFY(editor.extraSelections().size() >= 3);
+        editor.setMapVisible(true);
+        auto map = editor.findChild<QWidget *>("Minimap");
+        QVERIFY(map && map->isVisible());
+        QTest::mouseClick(map, Qt::LeftButton, {}, QPoint(15, map->height() - 2));
+        QCOMPARE(editor.textCursor().blockNumber(), editor.blockCount() - 1);
+        editor.setPlainText("one one one");
+        editor.selectNextOccurrence();
+        editor.selectNextOccurrence();
+        editor.selectNextOccurrence();
+        QCOMPARE(editor.cursorCount(), 3);
+        QTest::keyClicks(&editor, "xy");
+        QCOMPARE(editor.toPlainText(), "xy xy xy");
+        QTest::keyClick(&editor, Qt::Key_Escape);
+        QCOMPARE(editor.cursorCount(), 1);
+        editor.undo();
+        QCOMPARE(editor.toPlainText(), "x x x");
+        editor.undo();
+        QCOMPARE(editor.toPlainText(), "one one one");
+        editor.setPlainText("a\nb\nc");
+        editor.addCursor(1);
+        editor.addCursor(1);
+        QCOMPARE(editor.cursorCount(), 3);
+        QTest::keyClicks(&editor, "X");
+        QCOMPARE(editor.toPlainText(), "Xa\nXb\nXc");
+        QTest::keyClick(&editor, Qt::Key_Escape);
+        editor.setPlainText("xxx");
+        auto first = editor.textCursor();
+        first.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+        editor.setTextCursor(first);
+        editor.selectNextOccurrence();
+        editor.selectNextOccurrence();
+        QTest::keyClicks(&editor, "ab");
+        QCOMPARE(editor.toPlainText(), "ababab");
+        QTest::keyClick(&editor, Qt::Key_Backspace);
+        QCOMPARE(editor.toPlainText(), "aaa");
+    }
+
+    void splitOutlineAndProblems()
+    {
+        QTemporaryDir folder;
+        const auto path = folder.filePath("Main.smali");
+        writeFile(path, ".class LMain;\n.method run()V\n.locals 0\nreturn-void\n.end method\n");
+        const auto xml = folder.filePath("test.xml");
+        writeFile(xml, "<root/>");
+        writeFile(folder.filePath("binary.xml"), QByteArray::fromHex("030008000000"));
+        MainWindow window({});
+        window.show();
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, folder.path())));
+        window.openFile(path);
+        const auto trigger = [&window](const QString &text) {
+            for (auto action : window.findChildren<QAction *>()) {
+                if (action->text() == text && action->isEnabled()) {
+                    action->trigger();
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto dock = window.findChild<QDockWidget *>("OutlineDock");
+        dock->show();
+        auto outline = dock->findChild<QListWidget *>();
+        QTRY_COMPARE(outline->count(), 2);
+        QVERIFY(trigger("Split right"));
+        auto other = window.findChild<SourceCodeEdit *>("SplitEditor");
+        auto main = qobject_cast<SourceCodeEdit *>(window.findTabWidget(path));
+        QVERIFY(other && main);
+        QCOMPARE(main->document(), other->document());
+        other->gotoLine(3);
+        other->insertPlainText("# edited\n");
+        QVERIFY(main->toPlainText().contains("# edited"));
+        main->undo();
+        QVERIFY(!other->toPlainText().contains("# edited"));
+        window.openFile(xml);
+        QCOMPARE(other->filePath(), path);
+        QVERIFY(trigger("Close split"));
+        QVERIFY(!window.findChild<SourceCodeEdit *>("SplitEditor"));
+        auto problems = window.findChild<QDockWidget *>("ProblemsDock");
+        problems->show();
+        auto tree = problems->findChild<QTreeWidget *>();
+        QTRY_COMPARE(tree->headerItem()->text(0), "Problems (0)");
+        auto editor = qobject_cast<SourceCodeEdit *>(window.findTabWidget(xml));
+        editor->setPlainText("<bad>");
+        QTRY_COMPARE(tree->headerItem()->text(0), "Problems (1)");
+        QCOMPARE(tree->topLevelItem(0)->text(1), "test.xml");
+        editor->setPlainText("<ok/>");
+        QTRY_COMPARE(tree->headerItem()->text(0), "Problems (0)");
+    }
+
+    void fileConflictsAndReplacement()
+    {
+        QTemporaryDir project;
+        const auto open = project.filePath("a.txt");
+        const auto closed = project.filePath("b.txt");
+        writeFile(open, "initial");
+        writeFile(closed, "\xef\xbb\xbf" "example\r\nexample\n");
+        MainWindow window({});
+        window.openFile(open);
+        auto edit = qobject_cast<SourceCodeEdit *>(window.findTabWidget(open));
+        writeFile(open, "example");
+        QTRY_COMPARE(edit->toPlainText(), "example");
+        edit->insertPlainText("example ");
+        const auto before = edit->toPlainText();
+        FindInFilesDialog search(&window);
+        search.setSearchRoot(project.path());
+        search.showReplacement();
+        const auto fields = search.findChildren<QLineEdit *>();
+        fields.first()->setText("example");
+        fields.last()->setText("changed");
+        QVERIFY(QMetaObject::invokeMethod(&search, "handleSearch"));
+        auto list = search.findChild<QListWidget *>();
+        QCOMPARE(list->count(), 6);
+        list->setCurrentRow(1);
+        auto preview = search.findChild<QTextEdit *>();
+        QVERIFY(preview->toPlainText().contains("changed changed"));
+        list->item(2)->setCheckState(Qt::Unchecked);
+        QVERIFY(preview->toPlainText().contains("changed example"));
+        QCOMPARE(list->item(0)->checkState(), Qt::PartiallyChecked);
+        list->item(0)->setCheckState(Qt::Checked);
+        list->item(4)->setCheckState(Qt::Unchecked);
+        answer(QMessageBox::Yes);
+        for (auto button : search.findChildren<QPushButton *>()) {
+            if (button->text() == "Replace checked") {
+                button->click();
+            }
+        }
+        QCOMPARE(edit->toPlainText(), "changed changed");
+        edit->undo();
+        QCOMPARE(edit->toPlainText(), before);
+        QFile disk(closed);
+        QVERIFY(disk.open(QIODevice::ReadOnly));
+        QCOMPARE(disk.readAll(), QByteArray("\xef\xbb\xbf" "example\r\nchanged\n"));
+        writeFile(open, "external");
+        QTest::qWait(400);
+        QCOMPARE(edit->toPlainText(), before);
+        answer(QMessageBox::Cancel);
+        QVERIFY(QMetaObject::invokeMethod(&window, "handleActionSave"));
+        QVERIFY(edit->document()->isModified());
+        QFile saved(open);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(saved.readAll(), "external");
+    }
+
+    void projectFileOperations()
+    {
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+        MainWindow window({});
+        window.show();
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, project.path())));
+        auto tree = window.findChild<QDockWidget *>("ProjectsDock")->findChild<QTreeWidget *>();
+        const auto previous = project.filePath("example.txt");
+        const auto next = project.filePath("renamed.txt");
+        auto name = [&window](const QString &text) {
+            QTimer::singleShot(0, &window, [text] {
+                auto input = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+                QVERIFY(input);
+                input->setTextValue(text);
+                input->accept();
+            });
+        };
+        for (auto action : window.findChildren<QAction *>()) {
+            if (action->text() == "New file...") {
+                name("example.txt");
+                action->trigger();
+                break;
+            }
+        }
+        auto edit = qobject_cast<SourceCodeEdit *>(window.findTabWidget(previous));
+        QVERIFY(edit);
+        edit->insertPlainText("hello");
+        QVERIFY(QMetaObject::invokeMethod(&window, "handleActionSave"));
+        auto choose = [&](const QString &command) {
+            auto item = tree->currentItem();
+            QVERIFY(item && item->parent());
+            tree->expandItem(item->parent());
+            tree->scrollToItem(item);
+            const auto point = tree->visualItemRect(item).center();
+            bool triggered = false;
+            QTimer::singleShot(0, &window, [&] {
+                auto menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                QVERIFY(menu);
+                menu->close();
+                for (auto action : menu->actions()) {
+                    if (action->text() == command) {
+                        triggered = true;
+                        if (command.startsWith("Rename")) {
+                            name("renamed.txt");
+                        } else {
+                            answer(QMessageBox::Cancel);
+                        }
+                        action->trigger();
+                        break;
+                    }
+                }
+            });
+            QVERIFY(QMetaObject::invokeMethod(&window, "handleTreeContextMenu", Q_ARG(QPoint, point)));
+            QVERIFY(triggered);
+        };
+        choose("Rename file...");
+        QVERIFY(!QFileInfo::exists(previous));
+        QVERIFY(!window.findTabWidget(previous));
+        auto renamed = qobject_cast<SourceCodeEdit *>(window.findTabWidget(next));
+        QVERIFY(renamed);
+        QCOMPARE(renamed->toPlainText(), "hello");
+        choose("Move file to trash...");
+        QVERIFY(QFileInfo::exists(next));
+        QCOMPARE(window.findTabWidget(next), renamed);
+    }
+
+    void terminalSession()
+    {
+        QTemporaryDir project;
+        MainWindow window({});
+        window.show();
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, project.path())));
+        auto dock = window.findChild<QDockWidget *>("TerminalDock");
+        dock->show();
+        auto line = dock->findChild<QLineEdit *>();
+        auto output = dock->findChild<QPlainTextEdit *>();
+#ifdef Q_OS_WIN
+        line->setText("set APKSTUDIO_CHECK=retained");
+        QTest::keyClick(line, Qt::Key_Return);
+        line->setText("echo shell-%APKSTUDIO_CHECK%");
+#else
+        line->setText("APKSTUDIO_CHECK=retained");
+        QTest::keyClick(line, Qt::Key_Return);
+        line->setText("echo shell-$APKSTUDIO_CHECK");
+#endif
+        QTest::keyClick(line, Qt::Key_Return);
+        QTRY_VERIFY(output->toPlainText().contains("shell-retained"));
+        QTest::keyClick(line, Qt::Key_Up);
+        QVERIFY(line->text().startsWith("echo"));
+    }
+
     void findInFilesOpensExactMatch()
     {
         QTemporaryDir project;
@@ -868,7 +1131,8 @@ private slots:
         MainWindow window({});
         QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, first.path())));
         QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, second.path())));
-        auto tree = window.findChild<QTreeWidget *>();
+        auto tree = window.findChild<QDockWidget *>("ProjectsDock")->findChild<QTreeWidget *>();
+        QCOMPARE(tree->topLevelItemCount(), 2);
         tree->setCurrentItem(tree->topLevelItem(1)->child(0));
         QVERIFY(QMetaObject::invokeMethod(&window, "handleActionFindInFiles"));
         auto dialog = window.findChild<FindInFilesDialog *>();

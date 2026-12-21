@@ -4,6 +4,10 @@
 #include <QDockWidget>
 #include <QFutureWatcher>
 #include <QTimer>
+#include <QFileSystemWatcher>
+#include <QSplitter>
+class SourceCodeEdit;
+class Terminal;
 #include <QListWidget>
 #include <QToolButton>
 #include <QLabel>
@@ -42,6 +46,40 @@ protected:
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
 private:
+    friend class FindInFilesDialog;
+    QDockWidget *m_DockOutline;
+    QDockWidget *m_DockProblems;
+    QDockWidget *m_DockTerminal;
+    Terminal *m_Terminal;
+    QListWidget *m_Outline;
+    QTreeWidget *m_Problems;
+    QLineEdit *m_OutlineFilter;
+    QTimer m_ProblemDelay;
+    QFutureWatcher<QList<Smali::Diagnostic>> m_ProblemJob;
+    QSplitter *m_Splitter;
+    SourceCodeEdit *m_Split = nullptr;
+    bool m_SplitActive = false;
+    QList<QAction *> m_TextActions;
+    QAction *m_ClearSplit;
+    SourceCodeEdit *activeEditor() const;
+    void splitEditor(Qt::Orientation orientation);
+    void closeSplit();
+    void createPanels();
+    void setupEditorActions(QMenu *edit, QMenu *navigate, QMenu *view);
+    void refreshOutline();
+    void refreshProblems();
+    void scheduleProblems();
+    void projectFileActions(QMenu &menu, const QString &path, int type);
+    void changeFile(const QString &path, bool rename, bool remove);
+    void refreshProjectFiles(const QString &path);
+    QFileSystemWatcher m_FileWatcher;
+    QTimer m_DiskDelay;
+    QHash<QString, QByteArray> m_DiskState;
+    QHash<QString, QByteArray> m_IgnoredState;
+    void watchFile(const QString &path);
+    void checkDisk();
+    void reloadCurrent();
+    bool canOverwrite(const QString &path);
     QAction *m_ActionApk;
     QAction *m_ActionFolder;
     QAction *m_ActionFile;

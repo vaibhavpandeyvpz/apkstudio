@@ -86,6 +86,9 @@ set(SOURCES
     sources/manifest.h
     sources/mainwindow.cpp
     sources/workspace.cpp
+    sources/workspacepanels.cpp
+    sources/projectfiles.cpp
+    sources/terminal.cpp
     sources/processutils.cpp
     sources/settingsdialog.cpp
     sources/signingconfigdialog.cpp
@@ -93,6 +96,7 @@ set(SOURCES
     sources/smalinavigation.cpp
     sources/smalinavigationdialog.cpp
     sources/sourcecodeedit.cpp
+    sources/editorfeatures.cpp
     sources/studio.cpp
     sources/splashwindow.cpp
     sources/themedsyntaxhighlighter.cpp
@@ -134,6 +138,7 @@ set(HEADERS
     sources/smalinavigation.h
     sources/smalinavigationdialog.h
     sources/sourcecodeedit.h
+    sources/terminal.h
     sources/studio.h
     sources/splashwindow.h
     sources/themedsyntaxhighlighter.h

@@ -51,6 +51,7 @@ SourceCodeEdit::SourceCodeEdit(QWidget *parent)
     : QPlainTextEdit(parent)
 {
     m_Sidebar = new SourceCodeSidebarWidget(this);
+    setupFeatures();
     applyAppearance();
     setCursorWidth(2);
     setFrameStyle(QFrame::NoFrame);
@@ -101,7 +102,9 @@ void SourceCodeEdit::handleBlockCountChanged(const int count)
 {
     Q_UNUSED(count)
     const int width = m_Sidebar->sizeHint().width();
-    setViewportMargins(width, 0, 0, 0);
+    const int mapWidth = m_Map->isHidden() ? 0 : 76;
+    setViewportMargins(width, 0, mapWidth, 0);
+    m_Map->setGeometry(viewport()->geometry().right() + 1, viewport()->y(), mapWidth, viewport()->height());
     m_Sidebar->setGeometry(0, 0, width, height());
 }
 
@@ -118,12 +121,15 @@ void SourceCodeEdit::handleCursorPositionChanged()
         selection.cursor.clearSelection();
         selections.append(selection);
     }
+    revealCursor();
+    decorate(selections);
     selections.append(m_Underlines);
     setExtraSelections(selections);
 }
 
 void SourceCodeEdit::handleUpdateRequest(const QRect &rect, const int column)
 {
+    m_Map->update();
     if (column) {
         m_Sidebar->scroll(0, column);
     }
@@ -309,6 +315,13 @@ void SourceCodeEdit::keyPressEvent(QKeyEvent *event)
     }
     const auto modifiers = event->modifiers();
     const int key = event->key();
+    if (event->matches(QKeySequence::Undo) || event->matches(QKeySequence::Redo)) {
+        m_Cursors.clear();
+    }
+    if (!m_Cursors.isEmpty() && !(modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))
+            && editCursors(key, event->text(), modifiers.testFlag(Qt::ShiftModifier))) {
+        return;
+    }
     if (m_Completer) {
         if (m_Completer->popup()->isVisible() && (key == Qt::Key_Enter || key == Qt::Key_Return
                 || key == Qt::Key_Tab || key == Qt::Key_Backtab || key == Qt::Key_Escape)) {
@@ -464,7 +477,12 @@ bool SourceCodeEdit::isTextFile(const QString &path)
         "h", "c", "hpp", "cc", "cxx", "js", "ts", "json", "css", "md", "sh",
         "bat", "cmake", "py", "gradle", "kt", "pro", "pri", "qrc", "ui", "qml"
     };
-    return extensions.contains(QFileInfo(path).suffix().toLower());
+    if (!extensions.contains(QFileInfo(path).suffix().toLower())) {
+        return false;
+    }
+    // Original APK resources can contain binary XML with a text extension.
+    QFile file(path);
+    return !file.open(QIODevice::ReadOnly) || !file.peek(4096).contains('\0');
 }
 
 bool SourceCodeEdit::open(const QString &path)
@@ -484,6 +502,14 @@ bool SourceCodeEdit::open(const QString &path)
     }
     setPlainText(QString::fromUtf8(bytes));
     m_FilePath = path;
+    rebuildStructure();
+    const auto marks = QSettings().value("editor_bookmarks").toMap().value(path).toList();
+    for (const auto &mark : marks) {
+        const auto block = document()->findBlockByNumber(mark.toInt());
+        if (block.isValid()) {
+            m_Bookmarks << QTextCursor(block);
+        }
+    }
     setAccessibleName(QFileInfo(path).fileName());
     applyAppearance();
     if (path.endsWith(".smali", Qt::CaseInsensitive)) {
@@ -500,7 +526,7 @@ void SourceCodeEdit::applyAppearance()
     options.setFlags(options.flags().setFlag(QTextOption::ShowTabsAndSpaces,
                      QSettings().value("editor_whitespaces", false).toBool()));
     document()->setDefaultTextOption(options);
-    if (!m_FilePath.isEmpty()) {
+    if (!m_FilePath.isEmpty() && !m_Original) {
         delete m_Highlighter;
         m_Highlighter = new ThemedSyntaxHighlighter(
             ThemedSyntaxHighlighter::theme(Studio::dark() ? "dark" : "light"),
@@ -557,6 +583,17 @@ QString SourceCodeEdit::hoverText(int line, int column) const
 
 bool SourceCodeEdit::viewportEvent(QEvent *event)
 {
+    if (event->type() == QEvent::MouseButtonPress) {
+        const auto mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() == Qt::LeftButton && mouse->modifiers().testFlag(Qt::AltModifier)) {
+            toggleCursor(cursorForPosition(mouse->position().toPoint()));
+            return true;
+        }
+        if (!m_Cursors.isEmpty()) {
+            m_Cursors.clear();
+            handleCursorPositionChanged();
+        }
+    }
     if (m_Completer && event->type() == QEvent::ToolTip) {
         auto help = static_cast<QHelpEvent *>(event);
         const auto cursor = cursorForPosition(help->pos());
@@ -588,6 +625,7 @@ void SourceCodeEdit::paintEvent(QPaintEvent *event)
 {
     QPlainTextEdit::paintEvent(event);
     QPainter line(viewport());
+    drawGuides(line);
     const int offset = static_cast<int>((fontMetrics().horizontalAdvance('8') * 80)
                                         + contentOffset().x()
                                         + document()->documentMargin());
@@ -610,7 +648,7 @@ void SourceCodeEdit::paintEvent(QPaintEvent *event)
     auto block = firstVisibleBlock();
     int top = qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
     while (block.isValid() && top < viewport()->height()) {
-        const int height = lensHeight(block);
+        const int height = block.isVisible() ? lensHeight(block) : 0;
         if (height) {
             const auto symbol = Smali::declarationName(block.text(), owner);
             const int count = m_Overview.counts.value(symbol);
@@ -627,8 +665,7 @@ void SourceCodeEdit::paintEvent(QPaintEvent *event)
 void SourceCodeEdit::resizeEvent(QResizeEvent *event)
 {
     QPlainTextEdit::resizeEvent(event);
-    QRect rect = contentsRect();
-    m_Sidebar->setGeometry(QRect(rect.left(), rect.top(), m_Sidebar->sizeHint().width(), rect.height()));
+    handleBlockCountChanged(blockCount());
 }
 
 void SourceCodeEdit::setupSmali()
@@ -700,6 +737,7 @@ void SourceCodeEdit::analyzeSmali()
     const auto result = Smali::analyze(m_FilePath, toPlainText(), m_Overview);
     m_LocalCompletions = result.completions;
     m_Diagnostics = result.diagnostics;
+    emit diagnosticsChanged();
     m_Underlines.clear();
     for (const auto &problem : m_Diagnostics) {
         const auto &match = problem.location;
@@ -743,6 +781,7 @@ bool SourceCodeEdit::save()
         return false;
     }
     document()->setModified(false);
+    persistBookmarks();
     return true;
 }
 
@@ -794,6 +833,11 @@ void SourceCodeSidebarWidget::paintEvent(QPaintEvent *e)
     int bottom = top + static_cast<int>(m_Edit->blockBoundingRectProxy(block).height());
     QRect full = e->rect();
     painter.fillRect(full, palette().color(QPalette::Base));
+    auto source = m_Edit->source();
+    QSet<int> marks;
+    for (const auto &mark : std::as_const(source->m_Bookmarks)) {
+        marks.insert(mark.blockNumber());
+    }
     while (block.isValid() && (top <= full.bottom())) {
         if (block.isVisible() && (bottom >= full.top())) {
             QRect box(0, top + m_Edit->lensHeight(block), width(), m_Edit->fontMetrics().height());
@@ -809,7 +853,21 @@ void SourceCodeSidebarWidget::paintEvent(QPaintEvent *e)
                 painter.setPen(Studio::muted());
             }
             painter.setFont(font);
-            painter.drawText(box.left(), box.top(), box.width(), box.height(), Qt::AlignRight, QString::number(i + 1).append(' '));
+            painter.drawText(box.adjusted(12, 0, -18, 0), Qt::AlignRight | Qt::AlignVCenter, QString::number(i + 1));
+            painter.setRenderHint(QPainter::Antialiasing);
+            const int y = box.center().y();
+            if (marks.contains(i)) {
+                painter.fillRect(3, y - 5, 7, 10, palette().link());
+            }
+            if (source->m_Folds.contains(i)) {
+                painter.setPen(QPen(Studio::muted(), 1.6));
+                const int x = width() - 9;
+                if (block.next().isVisible()) {
+                    painter.drawPolyline(QPolygon{{x - 4, y - 2}, {x, y + 2}, {x + 4, y - 2}});
+                } else {
+                    painter.drawPolyline(QPolygon{{x - 2, y - 4}, {x + 2, y}, {x - 2, y + 4}});
+                }
+            }
         }
         block = block.next();
         top = bottom;
@@ -822,6 +880,14 @@ void SourceCodeSidebarWidget::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton) {
         QTextCursor cursor = m_Edit->cursorForPosition(QPoint(0, event->position().toPoint().y()));
+        if (event->position().x() >= width() - 17) {
+            m_Edit->toggleFold(cursor.blockNumber());
+            return;
+        }
+        if (event->position().x() < 13) {
+            m_Edit->toggleBookmark(cursor.blockNumber());
+            return;
+        }
         cursor.select(QTextCursor::LineUnderCursor);
         m_Edit->setTextCursor(cursor);
     }
@@ -837,7 +903,7 @@ QSize SourceCodeSidebarWidget::sizeHint() const
     }
     digits++;
     digits++;
-    return QSize((3 + (m_Edit->fontMetrics().horizontalAdvance('8') * digits)), 0);
+    return QSize((24 + (m_Edit->fontMetrics().horizontalAdvance('8') * digits)), 0);
 }
 
 void SourceCodeSidebarWidget::wheelEvent(QWheelEvent *e)

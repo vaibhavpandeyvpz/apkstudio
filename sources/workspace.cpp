@@ -95,7 +95,10 @@ void MainWindow::buildToolBars(QMenu *view)
     add(rail, m_DockProject->toggleViewAction());
     add(rail, m_DockFiles->toggleViewAction());
     add(rail, m_ActionFindInFiles);
+    add(rail, m_DockOutline->toggleViewAction());
     spacer(rail);
+    add(rail, m_DockProblems->toggleViewAction());
+    add(rail, m_DockTerminal->toggleViewAction());
     add(rail, m_DockConsole->toggleViewAction());
     add(rail, m_ActionSettings);
     view->addAction(rail->toggleViewAction());
@@ -115,6 +118,11 @@ void MainWindow::buildToolBars(QMenu *view)
     auto collapse = new QAction(Studio::icon("unfold_less"), tr("Collapse all"), this);
     connect(collapse, &QAction::triggered, m_ProjectsTree, &QTreeWidget::collapseAll);
     dockHeader(m_DockProject, {m_ActionReveal, collapse});
+    auto check = new QAction(Studio::icon("refresh"), tr("Refresh problems"), this);
+    connect(check, &QAction::triggered, this, &MainWindow::refreshProblems);
+    dockHeader(m_DockProblems, {check});
+    dockHeader(m_DockOutline, {});
+    dockHeader(m_DockTerminal, {});
     dockHeader(m_DockFiles, {m_ActionSaveAll, m_ActionCloseAll});
     auto clear = new QAction(Studio::icon("delete_sweep"), tr("Clear console"), this);
     connect(clear, &QAction::triggered, m_EditConsole, &QTextEdit::clear);
@@ -142,9 +150,15 @@ QWidget *MainWindow::buildCentralWidget()
     m_TabEditors->setTabsClosable(true);
     m_TabEditors->setElideMode(Qt::ElideMiddle);
     m_TabEditors->tabBar()->setAccessibleName(tr("Editor tabs"));
-    connect(m_TabEditors, &QTabWidget::currentChanged, this, &MainWindow::handleTabChanged);
+    connect(m_TabEditors, &QTabWidget::currentChanged, this, [this](int index) {
+        m_SplitActive = false;
+        handleTabChanged(index);
+    });
     connect(m_TabEditors, &QTabWidget::tabCloseRequested, this, &MainWindow::handleTabCloseRequested);
-    layout->addWidget(m_TabEditors, 1);
+    m_Splitter = new QSplitter(Qt::Horizontal, area);
+    m_Splitter->setChildrenCollapsible(false);
+    m_Splitter->addWidget(m_TabEditors);
+    layout->addWidget(m_Splitter, 1);
     auto trail = new QWidget(area);
     trail->setObjectName("Breadcrumb");
     auto row = new QHBoxLayout(trail);

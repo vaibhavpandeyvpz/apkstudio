@@ -72,6 +72,7 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
     addDockWidget(Qt::LeftDockWidgetArea, m_DockProject = buildProjectsDock());
     addDockWidget(Qt::LeftDockWidgetArea, m_DockFiles = buildFilesDock());
     addDockWidget(Qt::BottomDockWidgetArea, m_DockConsole = buildConsoleDock());
+    createPanels();
     setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
     m_MainToolBar = new QToolBar(tr("Main toolbar"), this);
     m_MainToolBar->setObjectName("MainToolbar");
@@ -86,7 +87,7 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
             // Release old project data before replacing the active snapshot.
             for (int i = 0; i < m_TabEditors->count(); ++i) {
                 auto edit = qobject_cast<SourceCodeEdit *>(m_TabEditors->widget(i));
-                if (edit && i != m_TabEditors->currentIndex() && edit->filePath().endsWith(".smali", Qt::CaseInsensitive)) {
+                if (edit && (!m_Split || edit != m_Split->source()) && i != m_TabEditors->currentIndex() && edit->filePath().endsWith(".smali", Qt::CaseInsensitive)) {
                     edit->setOverview({}, false);
                 }
             }
@@ -263,6 +264,16 @@ QMenuBar *MainWindow::buildMenuBar()
         }
     });
     file->addSeparator();
+    file->addAction(Studio::icon("draft"), tr("New file..."), QKeySequence::New, this, [this] {
+        auto item = m_ProjectsTree->currentItem();
+        const auto path = item ? item->data(0, Qt::UserRole + 2).toString() : QString();
+        const auto folder = path.isEmpty() ? QFileDialog::getExistingDirectory(this, tr("Choose folder"))
+            : QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath();
+        if (!folder.isEmpty()) {
+            changeFile(folder, false, false);
+        }
+    });
+    file->addAction(Studio::icon("refresh"), tr("Reload from disk"), Qt::CTRL | Qt::ALT | Qt::Key_R, this, &MainWindow::reloadCurrent);
     m_ActionClose = file->addAction(Studio::icon("close"), tr("Close"), QKeySequence::Close, this, &MainWindow::handleActionClose);
     m_ActionClose->setEnabled(false);
     m_ActionCloseAll = file->addAction(Studio::icon("close"), tr("Close all"), this, &MainWindow::handleActionCloseAll);
@@ -311,7 +322,7 @@ QMenuBar *MainWindow::buildMenuBar()
         m_SmaliActions << action;
     };
     auto complete = edit->addAction(tr("Complete Smali"), QKeySequence(Qt::CTRL | Qt::Key_Space), this, [this] {
-        if (auto editor = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget())) {
+        if (auto editor = activeEditor()) {
             editor->setFocus();
             editor->completeSmali();
         }
@@ -319,7 +330,7 @@ QMenuBar *MainWindow::buildMenuBar()
     complete->setEnabled(false);
     m_SmaliActions << complete;
     auto comment = edit->addAction(tr("Toggle line comment"), Qt::CTRL | Qt::Key_Slash, this, [this] {
-        if (auto editor = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget())) {
+        if (auto editor = activeEditor()) {
             editor->toggleComment();
         }
     });
@@ -342,7 +353,11 @@ QMenuBar *MainWindow::buildMenuBar()
     };
     addDock(m_DockProject, "folder", Qt::ALT | Qt::Key_1);
     addDock(m_DockFiles, "list_alt", Qt::ALT | Qt::Key_2);
-    addDock(m_DockConsole, "terminal", Qt::ALT | Qt::Key_4);
+    addDock(m_DockConsole, "code", Qt::ALT | Qt::Key_4);
+    addDock(m_DockOutline, "account_tree", Qt::ALT | Qt::Key_3);
+    addDock(m_DockProblems, "warning", Qt::ALT | Qt::Key_5);
+    addDock(m_DockTerminal, "terminal", Qt::ALT | Qt::Key_F12);
+    setupEditorActions(edit, navigate, view);
     view->addSeparator();
     m_ActionCounts = view->addAction(tr("Smali reference counts"));
     m_ActionCounts->setCheckable(true);
@@ -592,6 +607,7 @@ static bool canBuildProject(const QString &folder)
 
 void MainWindow::updateBuildActions()
 {
+    scheduleProblems();
     const bool enabled = canBuildProject(activeProjectFolder());
     m_ActionBuild->setEnabled(enabled);
     m_ActionDeploy->setEnabled(enabled);
@@ -730,6 +746,10 @@ void MainWindow::buildProject(bool deploy)
 
 void MainWindow::handleActionClose()
 {
+    if (m_SplitActive) {
+        closeSplit();
+        return;
+    }
     int i = m_TabEditors->currentIndex();
     if (i >= 0) {
         handleTabCloseRequested(i);
@@ -754,13 +774,13 @@ void MainWindow::handleActionContribute()
 
 void MainWindow::handleActionCopy()
 {
-    auto edit = dynamic_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto edit = activeEditor();
     edit->copy();
 }
 
 void MainWindow::handleActionCut()
 {
-    auto edit = dynamic_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto edit = activeEditor();
     edit->cut();
 }
 
@@ -784,7 +804,7 @@ void MainWindow::handleActionFile()
 
 void MainWindow::handleActionFind()
 {
-    auto edit = dynamic_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto edit = activeEditor();
     openFindReplaceDialog(edit, false);
 }
 
@@ -857,14 +877,19 @@ void MainWindow::invalidateOverview(bool edited)
 
 void MainWindow::updateSmaliOverview()
 {
-    auto editor = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto editor = activeEditor();
     if (!editor || !editor->filePath().endsWith(".smali", Qt::CaseInsensitive)) {
         return;
     }
     const auto root = projectForFile(editor->filePath());
     if (root.isEmpty() || (!m_OverviewDirty && m_Overview.root == root)) {
-        editor->setOverview(root.isEmpty() ? Smali::Overview{} : m_Overview,
-                            !root.isEmpty() && m_ActionCounts->isChecked());
+        auto original = editor->source();
+        original->setOverview(root.isEmpty() ? Smali::Overview{} : m_Overview,
+                              !root.isEmpty() && m_ActionCounts->isChecked());
+        if (m_Split && m_Split->source() == original) {
+            m_Split->setOverview(root.isEmpty() ? Smali::Overview{} : m_Overview,
+                                 !root.isEmpty() && m_ActionCounts->isChecked());
+        }
         return;
     }
     if (m_OverviewRoot != root) {
@@ -879,7 +904,7 @@ void MainWindow::updateSmaliOverview()
 
 void MainWindow::navigateSmali(Smali::Lookup lookup, const QString &target)
 {
-    auto edit = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto edit = activeEditor();
     if (!edit) {
         return;
     }
@@ -944,7 +969,7 @@ bool MainWindow::openMatch(const SearchMatch &match)
     if (match.filePath.isEmpty()) {
         return false;
     }
-    auto previous = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto previous = activeEditor();
     const auto origin = previous ? previous->textCursor() : QTextCursor();
     openFile(match.filePath);
     auto edit = qobject_cast<SourceCodeEdit *>(findTabWidget(match.filePath));
@@ -992,7 +1017,7 @@ void MainWindow::goBack()
 
 void MainWindow::handleActionGoto()
 {
-    auto edit = dynamic_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto edit = activeEditor();
     if (!edit) {
         return;
     }
@@ -1108,8 +1133,8 @@ void MainWindow::handleActionInstallFramework()
 
 void MainWindow::handleActionPaste()
 {
-    auto edit = dynamic_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
-    if (edit->canPaste()) {
+    auto edit = activeEditor();
+    if (edit && edit->canPaste()) {
         edit->paste();
     }
 }
@@ -1121,13 +1146,14 @@ void MainWindow::handleActionQuit()
 
 void MainWindow::handleActionRedo()
 {
-    auto edit = dynamic_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto edit = activeEditor();
+    edit->editCursors(Qt::Key_Escape);
     edit->redo();
 }
 
 void MainWindow::handleActionReplace()
 {
-    auto edit = dynamic_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto edit = activeEditor();
     openFindReplaceDialog(edit, true);
 }
 
@@ -1138,7 +1164,7 @@ void MainWindow::handleActionReportIssues()
 
 void MainWindow::handleActionSave()
 {
-    auto i = m_TabEditors->currentIndex();
+    auto i = m_SplitActive && m_Split ? findTabIndex(m_Split->filePath()) : m_TabEditors->currentIndex();
     if (i >= 0 && tabModified(m_TabEditors->widget(i))) {
         saveTab(i);
     }
@@ -1183,6 +1209,9 @@ void MainWindow::showSettings(int page)
         if (auto editor = qobject_cast<SourceCodeEdit *>(m_TabEditors->widget(i))) {
             editor->applyAppearance();
         }
+    }
+    if (m_Split) {
+        m_Split->applyAppearance();
     }
     refreshToolVersions();
 }
@@ -1238,7 +1267,8 @@ void MainWindow::handleActionSign()
 
 void MainWindow::handleActionUndo()
 {
-    auto edit = dynamic_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto edit = activeEditor();
+    edit->editCursors(Qt::Key_Escape);
     edit->undo();
 }
 
@@ -1247,7 +1277,7 @@ void MainWindow::handleClipboardDataChanged()
 #ifdef QT_DEBUG
     qDebug() << "Something has changed on clipboard.";
 #endif
-    auto edit = dynamic_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto edit = activeEditor();
     if (edit) {
         m_ActionPaste->setEnabled(edit && edit->canPaste());
     }
@@ -1304,7 +1334,7 @@ void MainWindow::handleCommandStarting(const QString &exe, const QStringList &ar
 
 void MainWindow::handleCursorPositionChanged()
 {
-    auto edit = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto edit = activeEditor();
     m_StatusCursor->setVisible(edit);
     if (edit) {
         const auto cursor = edit->textCursor();
@@ -1467,8 +1497,13 @@ void MainWindow::handleTabChanged(const int index)
 #ifdef QT_DEBUG
     qDebug() << "User changed current tab" << index;
 #endif
-    auto widget = m_TabEditors->currentWidget();
-    auto edit = qobject_cast<SourceCodeEdit *>(widget);
+    auto widget = m_SplitActive && m_Split ? m_Split : m_TabEditors->currentWidget();
+    auto edit = activeEditor();
+    for (auto action : std::as_const(m_TextActions)) {
+        action->setEnabled(edit);
+    }
+    m_ClearSplit->setEnabled(m_Split);
+    refreshOutline();
     auto hex = qobject_cast<HexEdit *>(widget);
     const QString path = editorPath(widget);
     QSignalBlocker blocker(m_ListOpenFiles->selectionModel());
@@ -1569,6 +1604,25 @@ void MainWindow::removeTab(int index)
 {
     auto widget = m_TabEditors->widget(index);
     const QString path = m_TabEditors->tabToolTip(index);
+    if (m_Split && m_Split->source() == widget) {
+        closeSplit();
+    }
+    if (auto edit = qobject_cast<SourceCodeEdit *>(widget)) {
+        disconnect(edit, nullptr, this, nullptr);
+    }
+    if (m_FileWatcher.files().contains(path)) {
+        m_FileWatcher.removePath(path);
+    }
+    m_DiskState.remove(path);
+    const auto directory = QFileInfo(path).absolutePath();
+    if (m_FileWatcher.directories().contains(directory)
+            && std::none_of(m_DiskState.keyBegin(), m_DiskState.keyEnd(), [&directory](const QString &file) {
+                return QFileInfo(file).absolutePath() == directory;
+            })) {
+        m_FileWatcher.removePath(directory);
+    }
+    m_IgnoredState.remove(path);
+    scheduleProblems();
     QSignalBlocker blocker(m_ListOpenFiles->selectionModel());
     for (int i = 0; i < m_ModelOpenFiles->rowCount(); ++i) {
         if (m_ModelOpenFiles->index(i, 0).data(Qt::UserRole + 1).toString() == path) {
@@ -1610,6 +1664,7 @@ void MainWindow::handleTreeContextMenu(const QPoint &point)
 #ifdef QT_DEBUG
         qDebug() << "Context menu requested for" << item->text(0) << "at" << point;
 #endif
+        projectFileActions(menu, path, type);
         if (type == File) {
             auto open = menu.addAction(Studio::icon("file_open"), tr("Open"));
             connect(open, &QAction::triggered, [=] {
@@ -1707,6 +1762,10 @@ void MainWindow::openFile(const QString &path)
 #ifdef QT_DEBUG
     qDebug() << "Opening" << path;
 #endif
+    if (m_SplitActive) {
+        m_SplitActive = false;
+        handleTabChanged(m_TabEditors->currentIndex());
+    }
     if (auto editor = findTabWidget(path)) {
         m_TabEditors->setCurrentWidget(editor);
         editor->setFocus();
@@ -1765,6 +1824,16 @@ void MainWindow::openFile(const QString &path)
     if (!widget) {
         QMessageBox::warning(this, tr("Open file"), tr("Could not open %1.").arg(path));
         return;
+    }
+    watchFile(path);
+    scheduleProblems();
+    if (auto edit = qobject_cast<SourceCodeEdit *>(widget)) {
+        connect(edit, &SourceCodeEdit::structureChanged, this, [this, edit] {
+            if (activeEditor() && activeEditor()->source() == edit) {
+                refreshOutline();
+            }
+        });
+        connect(edit, &QPlainTextEdit::textChanged, this, &MainWindow::scheduleProblems);
     }
     const QIcon icon = Studio::fileIcon(info);
     auto item = new QStandardItem(icon, info.fileName());
@@ -1920,11 +1989,16 @@ bool MainWindow::saveTab(int i)
     auto widget = m_TabEditors->widget(i);
     auto edit = qobject_cast<SourceCodeEdit *>(widget);
     auto hex = qobject_cast<HexEdit *>(widget);
+    const auto path = m_TabEditors->tabToolTip(i);
+    if (!canOverwrite(path)) {
+        return false;
+    }
     if ((edit && !edit->save()) || (hex && !hex->save())) {
         QMessageBox::warning(this, tr("Save failed"),
             tr("Could not save %1. Your changes are still open.").arg(m_TabEditors->tabToolTip(i)));
         return false;
     }
+    watchFile(path);
     return true;
 }
 
@@ -2112,5 +2186,14 @@ QWidget* MainWindow::findTabWidget(const QString& path)
 
 MainWindow::~MainWindow()
 {
+    // Native window teardown can emit dock visibility signals after the
+    // future watchers have been destroyed.
+    disconnect(m_DockProblems, nullptr, this, nullptr);
+    disconnect(qApp, nullptr, this, nullptr);
+    m_ProblemJob.cancel();
     m_OverviewJob.cancel();
+    if (m_Split) {
+        delete m_Split->parentWidget();
+        m_Split = nullptr;
+    }
 }

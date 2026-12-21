@@ -63,14 +63,37 @@ Drop an APK, a folder or a file into the window. The welcome screen lists up to 
 | Ctrl+P | Open a file by name or path, including files hidden by the project filter |
 | Ctrl+Shift+P | Search available commands |
 | Ctrl+Shift+F | Find text across the selected project |
+| Ctrl+Shift+H | Preview and replace checked matches across files |
+| Ctrl+N / Ctrl+Alt+R | Create a file or reload the active file from disk |
 | Ctrl+G | Go to a line in the active editor |
+| Ctrl+\ / Ctrl+Shift+\ | Split the editor to the right or below |
+| Ctrl+Shift+[ / Ctrl+Shift+] | Toggle the current fold or unfold all |
+| Ctrl+F2 / F2 / Shift+F2 | Toggle a bookmark or go to the next or previous bookmark |
+| Ctrl+D | Select a word, then add its next occurrence |
+| Ctrl+Alt+Up / Ctrl+Alt+Down | Add a cursor above or below |
 | Ctrl+B | Build the selected project |
-| Alt+1 / Alt+2 / Alt+4 | Toggle Project, Open files or Console |
+| Alt+1 / Alt+2 / Alt+3 | Toggle Project, Open files or Outline |
+| Alt+4 / Alt+5 / Alt+F12 | Toggle Console, Problems or Terminal |
 | Ctrl+, | Open Settings |
 
 On macOS use Command in place of Ctrl. In Quick open, type `>` to switch to commands. Use the arrow keys and Enter to choose a result, or Esc to cancel.
 
 Use **Settings → Appearance** to change the theme, font or whitespace display while files are open. Select **Tools** in the status bar to check versions or configure paths.
+
+### Editing and navigation
+
+- Click the left edge of the line number area to bookmark a line. Use the arrows to collapse or expand a section. Matching brackets highlight at the cursor. **View** controls indentation guides and the clickable minimap.
+- Use **View → Split right** or **Split below** to keep a file visible while you switch tabs. Both views of the same file share edits, undo history and folds. Choose **Close split** to return to one view.
+- Alt-click to add or remove cursors. Type, paste or delete at all cursors together. Press Esc to return to a single cursor.
+- Filter **Outline** to navigate the active document. Open **Problems** to check the selected project's Smali, XML and JSON files, including unsaved edits. Double-click a result to jump to the source.
+
+### Working with files
+
+Right-click in **Project** to create a file, rename it or move it to the trash. Unmodified tabs reload after an external change. If you have local edits, APK Studio preserves them and asks before overwriting a different disk version.
+
+In **Replace in files**, select a match to preview its line and uncheck files or individual matches to exclude them. Replacement text is literal even with a regular expression search. **Replace checked** saves closed files after confirmation. Open tabs keep the replacements as unsaved edits with one undo step per file.
+
+**Terminal** runs a persistent, line-oriented shell. Use Up and Down for command history. Ctrl+C in the input with no selection stops the shell. **Restart** starts a session in the selected project folder. Full-screen terminal programs require an external terminal.
 
 ### Opening a decompiled folder
 

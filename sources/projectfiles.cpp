@@ -1,0 +1,216 @@
+#include "mainwindow.h"
+#include "sourcecodeedit.h"
+#include "studio.h"
+#include "hexedit.h"
+#include "imageviewerwidget.h"
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QInputDialog>
+#include <QMenu>
+#include <QMessageBox>
+#include <QSettings>
+#include <QStatusBar>
+
+namespace {
+QByteArray diskState(const QString &path)
+{
+    QFile file(path);
+    if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    return hash.addData(&file) ? hash.result() : QByteArray();
+}
+
+bool reloadWidget(QWidget *widget, const QString &path)
+{
+    if (auto editor = qobject_cast<SourceCodeEdit *>(widget)) {
+        return editor->reload();
+    }
+    if (auto hex = qobject_cast<HexEdit *>(widget)) {
+        return hex->open(path);
+    }
+    auto image = qobject_cast<ImageViewerWidget *>(widget);
+    return image && image->open(path);
+}
+}
+
+void MainWindow::watchFile(const QString &path)
+{
+    const auto directory = QFileInfo(path).absolutePath();
+    if (!m_FileWatcher.directories().contains(directory)) {
+        m_FileWatcher.addPath(directory);
+    }
+    if (!m_FileWatcher.files().contains(path) && QFileInfo(path).isFile()) {
+        m_FileWatcher.addPath(path);
+    }
+    m_DiskState[path] = diskState(path);
+    m_IgnoredState.remove(path);
+}
+
+void MainWindow::checkDisk()
+{
+    const auto paths = m_DiskState.keys();
+    for (const auto &path : paths) {
+        auto widget = findTabWidget(path);
+        if (!widget) {
+            continue;
+        }
+        const auto state = diskState(path);
+        if (!state.isEmpty() && !m_FileWatcher.files().contains(path)) {
+            m_FileWatcher.addPath(path);
+        }
+        if (state == m_DiskState.value(path)) {
+            m_IgnoredState.remove(path);
+            continue;
+        }
+        if (m_IgnoredState.contains(path) && m_IgnoredState.value(path) == state) {
+            continue;
+        }
+        const auto name = QFileInfo(path).fileName();
+        if (!state.isEmpty() && !tabModified(widget) && reloadWidget(widget, path)) {
+            watchFile(path);
+            statusBar()->showMessage(tr("Reloaded %1 after an external change.").arg(name), 5000);
+        } else {
+            m_IgnoredState.insert(path, state);
+            if (state.isEmpty()) {
+                if (auto edit = qobject_cast<SourceCodeEdit *>(widget)) {
+                    edit->document()->setModified(true);
+                }
+            }
+            statusBar()->showMessage(state.isEmpty() ? tr("%1 is missing or unreadable. The open copy is preserved.").arg(name)
+                : tr("%1 changed on disk. Your edits are preserved. Use File → Reload from disk to discard them.").arg(name));
+        }
+    }
+}
+
+bool MainWindow::canOverwrite(const QString &path)
+{
+    if (QFileInfo(path).isDir() || !m_DiskState.contains(path) || m_DiskState.value(path) == diskState(path)) {
+        return true;
+    }
+    return QMessageBox::warning(this, tr("File changed on disk"),
+        tr("%1 was changed or removed outside APK Studio. Save your open copy over the disk version?").arg(path),
+        QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Save;
+}
+
+void MainWindow::reloadCurrent()
+{
+    const int index = m_SplitActive && m_Split ? findTabIndex(m_Split->filePath()) : m_TabEditors->currentIndex();
+    auto widget = m_TabEditors->widget(index);
+    if (!widget) {
+        return;
+    }
+    const auto path = m_TabEditors->tabToolTip(index);
+    if (tabModified(widget) && QMessageBox::question(this, tr("Reload from disk"),
+            tr("Discard unsaved edits to %1 and reload it?").arg(path),
+            QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Discard) {
+        return;
+    }
+    if (reloadWidget(widget, path)) {
+        watchFile(path);
+        statusBar()->clearMessage();
+    } else {
+        QMessageBox::warning(this, tr("Reload from disk"), tr("Could not read %1.").arg(path));
+    }
+}
+
+void MainWindow::projectFileActions(QMenu &menu, const QString &path, int type)
+{
+    const auto directory = type == File ? QFileInfo(path).absolutePath() : path;
+    menu.addAction(Studio::icon("draft"), tr("New file..."), this, [this, directory] {
+        changeFile(directory, false, false);
+    });
+    if (type == File) {
+        menu.addAction(tr("Rename file..."), this, [this, path] { changeFile(path, true, false); });
+        menu.addAction(Studio::icon("delete_sweep"), tr("Move file to trash..."), this, [this, path] {
+            changeFile(path, false, true);
+        });
+    }
+    menu.addSeparator();
+}
+
+void MainWindow::changeFile(const QString &path, bool rename, bool remove)
+{
+    const QFileInfo info(path);
+    const QDir directory = rename || remove ? info.dir() : QDir(path);
+    if (!directory.exists()) {
+        return;
+    }
+    if (info.isSymLink() || info.isJunction() || ((rename || remove) && !info.isFile())) {
+        QMessageBox::warning(this, tr("Project files"), tr("Choose a regular file or folder."));
+        return;
+    }
+    QString target;
+    if (!remove) {
+        const auto name = QInputDialog::getText(this, rename ? tr("Rename file") : tr("New file"),
+            tr("File name"), QLineEdit::Normal, rename ? info.fileName() : QString()).trimmed();
+        if (name.isEmpty() || (rename && name == info.fileName())) {
+            return;
+        }
+        target = directory.absoluteFilePath(name);
+        if (name.contains('/') || name.contains('\\') || name.contains(':') || name == "." || name == ".."
+                || name.compare(".git", Qt::CaseInsensitive) == 0 || QFileInfo::exists(target) || QFileInfo(target).isSymLink()) {
+            QMessageBox::warning(this, tr("Project files"), tr("Choose an unused file name without a path."));
+            return;
+        }
+    }
+    const int index = rename || remove ? findTabIndex(path) : -1;
+    if (index >= 0 && !confirmClose(index)) {
+        return;
+    }
+    if (remove && QMessageBox::question(this, tr("Move file to trash"),
+            tr("Move %1 to the trash?").arg(path), QMessageBox::Yes | QMessageBox::Cancel,
+            QMessageBox::Cancel) != QMessageBox::Yes) {
+        return;
+    }
+    QFile file(path);
+    if (!rename && !remove) {
+        file.setFileName(target);
+    }
+    const bool ok = remove ? file.moveToTrash() : rename ? file.rename(target) : file.open(QIODevice::NewOnly | QIODevice::WriteOnly);
+    file.close();
+    if (!ok) {
+        QMessageBox::warning(this, tr("Project files"), file.errorString());
+        return;
+    }
+    if (index >= 0) {
+        removeTab(index);
+    }
+    if (rename || remove) {
+        QSettings settings;
+        auto bookmarks = settings.value("editor_bookmarks").toMap();
+        const auto marks = bookmarks.take(path);
+        if (rename && marks.isValid()) {
+            bookmarks.insert(target, marks);
+        }
+        settings.setValue("editor_bookmarks", bookmarks);
+    }
+    refreshProjectFiles(remove ? path : target);
+    if (!remove && (!rename || index >= 0)) {
+        openFile(target);
+    }
+}
+
+void MainWindow::refreshProjectFiles(const QString &path)
+{
+    const auto folder = projectForFile(path);
+    for (int i = 0; i < m_ProjectsTree->topLevelItemCount(); ++i) {
+        auto root = m_ProjectsTree->topLevelItem(i);
+        if (root->data(0, Qt::UserRole + 2).toString() == folder) {
+            reloadChildren(root);
+            m_ProjectsTree->setCurrentItem(root);
+            for (QTreeWidgetItemIterator it(root); *it; ++it) {
+                if ((*it)->data(0, Qt::UserRole + 2).toString() == path) {
+                    m_ProjectsTree->setCurrentItem(*it);
+                    m_ProjectsTree->scrollToItem(*it);
+                    break;
+                }
+            }
+            invalidateOverview();
+            updateBuildActions();
+            break;
+        }
+    }
+}

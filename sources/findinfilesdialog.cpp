@@ -1,4 +1,7 @@
 #include <QApplication>
+#include <QSaveFile>
+#include <QCryptographicHash>
+#include <QSignalBlocker>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -52,6 +55,24 @@ void FindInFilesDialog::buildUI()
     connect(searchButton, &QPushButton::clicked, this, &FindInFilesDialog::handleSearch);
     searchLayout->addWidget(searchButton);
     mainLayout->addLayout(searchLayout);
+    auto replaceLayout = new QHBoxLayout;
+    m_ReplaceMode = new QCheckBox(tr("Replace"), this);
+    m_Replacement = new QLineEdit(this);
+    m_Replacement->setAccessibleName(tr("Replacement text"));
+    m_Replacement->setPlaceholderText(tr("Replacement text (empty removes matches)"));
+    m_Apply = new QPushButton(tr("Replace checked"), this);
+    m_Apply->setEnabled(false);
+    m_Apply->setAutoDefault(false);
+    replaceLayout->addWidget(m_ReplaceMode);
+    replaceLayout->addWidget(m_Replacement, 1);
+    replaceLayout->addWidget(m_Apply);
+    mainLayout->addLayout(replaceLayout);
+    m_Replacement->setEnabled(false);
+    connect(m_ReplaceMode, &QCheckBox::toggled, this, [this](bool on) {
+        m_Replacement->setEnabled(on);
+        updateResults();
+    });
+    connect(m_Apply, &QPushButton::clicked, this, &FindInFilesDialog::applyReplacements);
     
     // Options group
     auto optionsGroup = new QGroupBox(tr("Options"), this);
@@ -65,6 +86,18 @@ void FindInFilesDialog::buildUI()
     optionsLayout->addWidget(m_CheckRegexp);
     optionsLayout->addStretch();
     mainLayout->addWidget(optionsGroup);
+    auto reset = [this] {
+        m_Apply->setEnabled(false);
+        m_Matches.clear();
+        m_Snapshots.clear();
+        m_ResultsList->clear();
+        m_PreviewText->clear();
+        m_LabelStatus->setText(tr("Search to preview matches."));
+    };
+    connect(m_EditSearch, &QLineEdit::textChanged, this, reset);
+    for (auto box : {m_CheckCase, m_CheckWhole, m_CheckRegexp}) {
+        connect(box, &QCheckBox::toggled, this, reset);
+    }
     
     // Splitter for results and preview
     m_Splitter = new QSplitter(Qt::Horizontal, this);
@@ -72,14 +105,43 @@ void FindInFilesDialog::buildUI()
     // Results list
     m_ResultsList = new QListWidget(this);
     m_ResultsList->setAlternatingRowColors(true);
-    connect(m_ResultsList, &QListWidget::itemClicked, this, &FindInFilesDialog::onResultClicked);
+    connect(m_ResultsList, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
+        QSignalBlocker blocker(m_ResultsList);
+        const int row = m_ResultsList->row(item);
+        int header = row;
+        while (header > 0 && m_ResultsList->item(header)->data(Qt::UserRole).canConvert<SearchMatch>()) {
+            --header;
+        }
+        int checked = 0, count = 0;
+        for (int i = header + 1; i < m_ResultsList->count(); ++i) {
+            auto child = m_ResultsList->item(i);
+            if (!child->data(Qt::UserRole).canConvert<SearchMatch>()) {
+                break;
+            }
+            if (row == header) {
+                child->setCheckState(item->checkState());
+            }
+            checked += child->checkState() == Qt::Checked;
+            ++count;
+        }
+        m_ResultsList->item(header)->setCheckState(!checked ? Qt::Unchecked
+                : checked == count ? Qt::Checked : Qt::PartiallyChecked);
+        handleResultSelectionChanged();
+    });
+    connect(m_Replacement, &QLineEdit::textChanged, this, &FindInFilesDialog::handleResultSelectionChanged);
+    connect(m_ResultsList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+        if (!m_ReplaceMode->isChecked()) {
+            onResultClicked(item);
+        }
+    });
+    connect(m_ResultsList, &QListWidget::itemActivated, this, &FindInFilesDialog::onResultClicked);
     connect(m_ResultsList, &QListWidget::itemSelectionChanged, this, &FindInFilesDialog::handleResultSelectionChanged);
     m_Splitter->addWidget(m_ResultsList);
     
     // Preview text
     m_PreviewText = new QTextEdit(this);
     m_PreviewText->setReadOnly(true);
-    m_PreviewText->setFont(QFont("Consolas", 10));
+    m_PreviewText->setFont(Studio::editorFont());
     m_Splitter->addWidget(m_PreviewText);
     
     m_Splitter->setStretchFactor(0, 1);
@@ -111,6 +173,8 @@ void FindInFilesDialog::setSearchRoot(const QString &rootPath)
 {
     if (rootPath != m_SearchRoot) {
         m_SearchRoot = rootPath;
+        m_Apply->setEnabled(false);
+        m_Snapshots.clear();
         m_Matches.clear();
         m_ResultsList->clear();
         m_PreviewText->clear();
@@ -130,30 +194,41 @@ void FindInFilesDialog::scanDirectory(const QString &dirPath, const QRegularExpr
             scanDirectory(info.absoluteFilePath(), pattern);
             continue;
         }
-        QFile file(info.absoluteFilePath());
-        if (!SourceCodeEdit::isTextFile(file.fileName()) || !file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        const auto path = info.absoluteFilePath();
+        if (!SourceCodeEdit::isTextFile(path)) {
             continue;
         }
-        QTextStream in(&file);
-        in.setEncoding(QStringConverter::Utf8);
+        const auto content = readText(path);
+        if (content.isEmpty()) {
+            continue;
+        }
+        const int before = m_Matches.size();
         int lineNumber = 0;
-        while (!in.atEnd()) {
-            const QString line = in.readLine();
+        for (auto view : QStringTokenizer{QStringView(content), u'\n'}) {
+            if (view.endsWith(u'\r')) {
+                view.chop(1);
+            }
+            const QString line = view.toString();
             ++lineNumber;
             auto matches = pattern.globalMatch(line);
             while (matches.hasNext()) {
                 const auto match = matches.next();
                 if (match.capturedLength() > 0) {
-                    m_Matches.append(SearchMatch{file.fileName(), lineNumber, line,
+                    m_Matches.append(SearchMatch{path, lineNumber, line,
                         int(match.capturedStart()), int(match.capturedLength())});
                 }
             }
+        }
+        if (m_Matches.size() > before) {
+            m_Snapshots.insert(path, QCryptographicHash::hash(content.toUtf8(), QCryptographicHash::Sha256));
         }
     }
 }
 
 void FindInFilesDialog::performSearch()
 {
+    m_Snapshots.clear();
+    m_Apply->setEnabled(false);
     QString searchTerm = m_EditSearch->text();
     if (searchTerm.isEmpty()) {
         m_LabelStatus->setText(tr("Please enter a search term."));
@@ -188,6 +263,7 @@ void FindInFilesDialog::updateResults()
     m_ResultsList->clear();
     
     int matchCount = m_Matches.size();
+    m_Apply->setEnabled(matchCount && m_ReplaceMode->isChecked());
     if (matchCount == 0) {
         m_LabelStatus->setText(tr("No matches found."));
         return;
@@ -211,6 +287,9 @@ void FindInFilesDialog::updateResults()
         headerFont.setBold(true);
         headerItem->setFont(headerFont);
         headerItem->setIcon(Studio::fileIcon(QFileInfo(filePath)));
+        if (m_ReplaceMode->isChecked()) {
+            headerItem->setCheckState(Qt::Checked);
+        }
         m_ResultsList->addItem(headerItem);
         
         // Match items
@@ -221,6 +300,9 @@ void FindInFilesDialog::updateResults()
             }
             auto item = new QListWidgetItem(displayText);
             item->setData(Qt::UserRole, QVariant::fromValue<SearchMatch>(match));
+            if (m_ReplaceMode->isChecked()) {
+                item->setCheckState(Qt::Checked);
+            }
             m_ResultsList->addItem(item);
         }
     }
@@ -245,46 +327,59 @@ void FindInFilesDialog::handleResultSelectionChanged()
         return;
     }
     
-    QVariant data = item->data(Qt::UserRole);
-    if (data.canConvert<SearchMatch>()) {
-        SearchMatch match = data.value<SearchMatch>();
-        
-        // Load file content for preview
-        QFile file(match.filePath);
-        if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            QTextStream in(&file);
-            in.setEncoding(QStringConverter::Utf8);
-            QString content = in.readAll();
-            file.close();
-            
-            // Show context around the match (5 lines before and after)
-            QStringList lines = content.split('\n');
-            int startLine = qMax(0, match.lineNumber - 6);
-            int endLine = qMin(lines.size(), match.lineNumber + 5);
-            
-            QString preview;
-            for (int i = startLine; i < endLine; i++) {
-                QString lineNum = QString::number(i + 1).rightJustified(4, ' ');
-                QString line = lines[i];
-                preview += QString("%1: %2\n").arg(lineNum).arg(line);
-            }
-            
-            m_PreviewText->setPlainText(preview);
-            
-            // Highlight the matching line
-            QTextCursor cursor = m_PreviewText->textCursor();
-            int targetLine = match.lineNumber - startLine - 1;
-            cursor.movePosition(QTextCursor::Start);
-            for (int i = 0; i < targetLine; i++) {
-                cursor.movePosition(QTextCursor::Down);
-            }
-            cursor.movePosition(QTextCursor::EndOfLine);
-            m_PreviewText->setTextCursor(cursor);
-            m_PreviewText->ensureCursorVisible();
-        }
-    } else {
+    const auto data = item->data(Qt::UserRole);
+    if (!data.canConvert<SearchMatch>()) {
         m_PreviewText->clear();
+        return;
     }
+    const auto match = data.value<SearchMatch>();
+    const auto content = readText(match.filePath);
+    if (QCryptographicHash::hash(content.toUtf8(), QCryptographicHash::Sha256) != m_Snapshots.value(match.filePath)) {
+        m_PreviewText->setPlainText(tr("File changed. Search again to refresh the preview."));
+        return;
+    }
+    QString proposed = match.lineText;
+    if (m_ReplaceMode->isChecked()) {
+        // Matches on one line are contiguous. Apply them in reverse to keep offsets valid.
+        int last = m_ResultsList->currentRow();
+        auto sameLine = [this, &match](int row) {
+            auto result = m_ResultsList->item(row);
+            return result && result->data(Qt::UserRole).value<SearchMatch>() == match;
+        };
+        while (sameLine(last + 1)) {
+            ++last;
+        }
+        for (int row = last; sameLine(row); --row) {
+            const auto result = m_ResultsList->item(row);
+            if (result->checkState() == Qt::Checked) {
+                const auto part = result->data(Qt::UserRole).value<SearchMatch>();
+                proposed.replace(part.matchStart, part.matchLength, m_Replacement->text());
+            }
+        }
+    }
+    const auto lines = content.split('\n');
+    const int first = qMax(0, match.lineNumber - 6);
+    const int end = qMin(lines.size(), match.lineNumber + 5);
+    QString preview;
+    int offset = 0;
+    for (int i = first; i < end; ++i) {
+        preview += QString::number(i + 1).rightJustified(4, ' ') + ": ";
+        if (i + 1 == match.lineNumber) {
+            offset = preview.size() + match.matchStart;
+            preview += match.lineText + '\n';
+            if (proposed != match.lineText) {
+                preview += "   →  " + proposed + '\n';
+            }
+        } else {
+            preview += lines[i].chopped(lines[i].endsWith('\r') ? 1 : 0) + '\n';
+        }
+    }
+    m_PreviewText->setPlainText(preview);
+    auto cursor = m_PreviewText->textCursor();
+    cursor.setPosition(offset);
+    cursor.setPosition(offset + match.matchLength, QTextCursor::KeepAnchor);
+    m_PreviewText->setTextCursor(cursor);
+    m_PreviewText->ensureCursorVisible();
 }
 
 void FindInFilesDialog::onResultClicked(QListWidgetItem *item)
@@ -300,5 +395,118 @@ void FindInFilesDialog::onResultClicked(QListWidgetItem *item)
     
     if (m_MainWindow && !m_MainWindow->openMatch(data.value<SearchMatch>())) {
         m_LabelStatus->setText(tr("The file changed. Run the search again."));
+    }
+}
+
+void FindInFilesDialog::showReplacement()
+{
+    m_ReplaceMode->setChecked(true);
+    m_EditSearch->setFocus();
+}
+
+QString FindInFilesDialog::readText(const QString &path, bool *bom) const
+{
+    if (m_MainWindow) {
+        if (auto editor = qobject_cast<SourceCodeEdit *>(m_MainWindow->findTabWidget(path))) {
+            return editor->document()->toRawText().replace(QChar::ParagraphSeparator, '\n');
+        }
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const auto bytes = file.readAll();
+    if (file.error() != QFile::NoError || !bytes.isValidUtf8() || bytes.contains('\0')) {
+        return {};
+    }
+    if (bom) {
+        *bom = bytes.startsWith("\xef\xbb\xbf");
+    }
+    return QString::fromUtf8(bytes);
+}
+
+void FindInFilesDialog::applyReplacements()
+{
+    QMap<QString, QList<SearchMatch>> selected;
+    int total = 0;
+    for (int i = 0; i < m_ResultsList->count(); ++i) {
+        auto item = m_ResultsList->item(i);
+        const auto value = item->data(Qt::UserRole);
+        if (item->checkState() == Qt::Checked && value.canConvert<SearchMatch>()) {
+            const auto match = value.value<SearchMatch>();
+            selected[match.filePath] << match;
+            ++total;
+        }
+    }
+    if (!total) {
+        m_LabelStatus->setText(tr("Check one or more matches to replace."));
+        return;
+    }
+    const auto replacement = m_Replacement->text();
+    if (QMessageBox::question(this, tr("Replace in files"),
+            tr("Replace %1 matches in %2 files with “%3”?\nClosed files will be saved. Open files will stay editable with Undo.")
+            .arg(total).arg(selected.size()).arg(replacement),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+        return;
+    }
+    QStringList skipped;
+    int changed = 0;
+    const auto root = QDir(m_SearchRoot).canonicalPath();
+    for (auto it = selected.cbegin(); it != selected.cend(); ++it) {
+        const auto path = it.key();
+        const auto relative = QDir(root).relativeFilePath(QFileInfo(path).canonicalFilePath());
+        bool bom = false;
+        auto text = readText(path, &bom);
+        if (root.isEmpty() || QDir::isAbsolutePath(relative) || relative.startsWith("../")
+                || QFileInfo(path).isSymLink() || !QFileInfo(path).isFile()
+                || QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256) != m_Snapshots.value(path)) {
+            skipped << path;
+            continue;
+        }
+        QList<int> starts{0};
+        for (int pos = 0; pos < text.size(); ++pos) {
+            if (text.at(pos) == '\n') {
+                starts << pos + 1;
+            }
+        }
+        auto edit = m_MainWindow ? qobject_cast<SourceCodeEdit *>(m_MainWindow->findTabWidget(path)) : nullptr;
+        QTextCursor cursor;
+        if (edit) {
+            cursor = edit->textCursor();
+            cursor.beginEditBlock();
+        }
+        for (auto match = it.value().crbegin(); match != it.value().crend(); ++match) {
+            const auto offset = starts.at(match->lineNumber - 1) + match->matchStart;
+            if (edit) {
+                cursor.setPosition(offset);
+                cursor.setPosition(offset + match->matchLength, QTextCursor::KeepAnchor);
+                cursor.insertText(replacement);
+            } else {
+                text.replace(offset, match->matchLength, replacement);
+            }
+        }
+        if (edit) {
+            cursor.endEditBlock();
+        } else {
+            QSaveFile file(path);
+            auto bytes = text.toUtf8();
+            if (bom) {
+                bytes.prepend("\xef\xbb\xbf");
+            }
+            if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+                skipped << path;
+                continue;
+            }
+        }
+        changed += it.value().size();
+    }
+    if (m_MainWindow && changed) {
+        m_MainWindow->invalidateOverview();
+        m_MainWindow->scheduleProblems();
+    }
+    performSearch();
+    m_LabelStatus->setText(tr("Replaced %1 matches. Skipped %2 changed or unwritable files.").arg(changed).arg(skipped.size()));
+    if (!skipped.isEmpty()) {
+        QMessageBox::warning(this, tr("Skipped files"), skipped.join('\n'));
     }
 }
