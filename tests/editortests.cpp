@@ -1,4 +1,10 @@
 #include <QAction>
+#include <QElapsedTimer>
+#include <QProgressDialog>
+#include "manifest.h"
+#include "tooltask.h"
+#include <QTextBlock>
+#include <QSignalSpy>
 #include <QFile>
 #include <QInputDialog>
 #include <QComboBox>
@@ -59,6 +65,180 @@ private slots:
     void init()
     {
         QSettings().clear();
+    }
+
+    void launcherActivities()
+    {
+        const auto source = QString::fromUtf8(
+            "<manifest xmlns:a=\"http://schemas.android.com/apk/res/android\" package=\"app.demo\">\n"
+            "          <application>\n"
+            "            <activity a:name=\".Main\"/>\n"
+            "            <activity-alias a:name=\".Home\" a:targetActivity=\"Main\">\n"
+            "              <intent-filter>\n"
+            "                <category a:name=\"android.intent.category.LAUNCHER\"/>\n"
+            "                <action a:name=\"android.intent.action.MAIN\"/>\n"
+            "              </intent-filter>\n"
+            "            </activity-alias>\n"
+            "            <activity a:name=\"other.TV\">\n"
+            "              <intent-filter><action a:name=\"android.intent.action.MAIN\"/>\n"
+            "                <category a:name=\"android.intent.category.LEANBACK_LAUNCHER\"/></intent-filter>\n"
+            "            </activity>\n"
+            "            <activity a:name=\".No\">\n"
+            "              <intent-filter><action a:name=\"android.intent.action.MAIN\"/></intent-filter>\n"
+            "              <intent-filter><category a:name=\"android.intent.category.LAUNCHER\"/></intent-filter>\n"
+            "            </activity>\n"
+            "          </application>\n"
+            "        </manifest>");
+        const auto entries = Manifest::launchers(source);
+        QCOMPARE(entries.size(), 2);
+        QCOMPARE(entries[0].name, "app.demo.Home");
+        QCOMPARE(entries[0].target, "app.demo.Main");
+        QCOMPARE(entries[1].target, "other.TV");
+        QVERIFY(Manifest::launchers(source.left(source.size() - 8)).isEmpty());
+        QVERIFY(Manifest::launchers(QString(source).replace("<application>", "<application a:enabled=\"false\">")).isEmpty());
+
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+        writeFile(project.filePath("AndroidManifest.xml"), QString(source).replace("other.TV", "").toUtf8());
+        const auto path = project.filePath("Main.smali");
+        writeFile(path, ".class public Lapp/demo/Main;\n");
+        MainWindow window({});
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, project.path())));
+        for (auto action : window.findChildren<QAction *>()) {
+            if (action->text() == "Go to launcher activity") {
+                action->trigger();
+            }
+        }
+        QVERIFY(window.findTabWidget(path));
+    }
+
+    void smaliEditing()
+    {
+        const auto path = temp.filePath("pairs.smali");
+        writeFile(path, "");
+        SourceCodeEdit editor;
+        QVERIFY(editor.open(path));
+        QTest::keyClicks(&editor, "(");
+        QCOMPARE(editor.toPlainText(), "()");
+        QCOMPARE(editor.textCursor().position(), 1);
+        QTest::keyClicks(&editor, ")");
+        QCOMPARE(editor.toPlainText(), "()");
+        QTest::keyClicks(&editor, "{");
+        QTest::keyClick(&editor, Qt::Key_Backspace);
+        QCOMPARE(editor.toPlainText(), "()");
+        QTest::keyClicks(&editor, "[I");
+        QCOMPARE(editor.toPlainText(), "()[I");
+        editor.setPlainText("value");
+        editor.selectAll();
+        QTest::keyClicks(&editor, "\"");
+        QCOMPARE(editor.toPlainText(), "\"value\"");
+        QCOMPARE(editor.textCursor().selectedText(), "value");
+        editor.undo();
+        QCOMPARE(editor.toPlainText(), "value");
+        editor.setPlainText("  one\n  two\nthree");
+        auto cursor = editor.textCursor();
+        cursor.setPosition(12, QTextCursor::KeepAnchor);
+        editor.setTextCursor(cursor);
+        QTest::keyClick(&editor, Qt::Key_Slash, Qt::ControlModifier);
+        QCOMPARE(editor.toPlainText(), "  # one\n  # two\nthree");
+        editor.toggleComment();
+        QCOMPARE(editor.toPlainText(), "  one\n  two\nthree");
+        editor.undo();
+        QCOMPARE(editor.toPlainText(), "  # one\n  # two\nthree");
+    }
+
+    void smaliOverviewAndLenses()
+    {
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+        const auto path = project.filePath("Main.smali");
+        const auto caller = project.filePath("Other.smali");
+        const auto code = QStringLiteral(".class public LMain;\n.super LBase;\n.implements LFace;\n"
+                                         ".field public count:I\n.method public run()V\n.end method\n");
+        writeFile(path, code.toUtf8());
+        writeFile(caller, ".class public LOther;\n");
+        const auto other = QStringLiteral(".class public LOther;\n.super LMain;\n"
+            "invoke-static {}, LMain;->run()V\niget v0, v1, LMain;->count:I\n"
+            "# LMain;->run()V\nconst-string v0, \"LMain;->run()V\"\n");
+        const auto data = Smali::overview(project.path(), {{caller, other}}).result();
+        QCOMPARE(data.definitions.value("LMain;->run()V").lineNumber, 5);
+        QCOMPARE(data.counts.value("LMain;->run()V"), 1);
+        QCOMPARE(data.counts.value("LMain;->count:I"), 1);
+        QCOMPARE(data.counts.value("LMain;"), 3);
+        QVERIFY(data.parents.contains("LMain;", "LBase;"));
+        QVERIFY(data.parents.contains("LMain;", "LFace;"));
+        QVERIFY(data.children.contains("LMain;", "LOther;"));
+        const auto changed = Smali::overview(project.path(), {{caller, ".class LNew;\n.super LBase;\n"}}, data).result();
+        QVERIFY(!changed.definitions.contains("LOther;"));
+        QCOMPARE(changed.owners.value(caller), "LNew;");
+        QCOMPARE(changed.counts.value("LMain;->run()V"), 0);
+        QCOMPARE(changed.counts.value("LBase;"), 2);
+        QVERIFY(!changed.children.contains("LMain;", "LOther;"));
+        QVERIFY(changed.children.contains("LBase;", "LNew;"));
+        TypeHierarchyDialog hierarchy(data, "LMain;", nullptr);
+        auto tree = hierarchy.findChild<QTreeWidget *>();
+        QCOMPARE(tree->topLevelItem(0)->childCount(), 2);
+        tree->setCurrentItem(tree->topLevelItem(1)->child(0));
+        QCOMPARE(hierarchy.selectedMatch().filePath, caller);
+        SourceCodeEdit edit;
+        QVERIFY(edit.open(path));
+        edit.resize(600, 420);
+        edit.show();
+        edit.setOverview(data, true);
+        QVERIFY(edit.hoverText(1, 16).contains("Main.smali:1"));
+        QVERIFY(edit.hoverText(4, 16).contains("count:I"));
+        QVERIFY(edit.hoverText(5, 16).contains("run()V"));
+        const auto block = edit.document()->firstBlock();
+        edit.viewport()->repaint();
+        QApplication::processEvents();
+        QVERIFY(edit.lensHeight(block) > 0);
+        QSignalSpy clicks(&edit, &SourceCodeEdit::referencesRequested);
+        QTest::mouseClick(edit.viewport(), Qt::LeftButton, {}, QPoint(14, edit.lensHeight(block) / 2 + 3));
+        QCOMPARE(clicks.size(), 1);
+        QCOMPARE(clicks.first().first().toString(), "LMain;");
+        edit.setOverview(data, false);
+        QCOMPARE(edit.lensHeight(block), 0);
+        QCOMPARE(edit.toPlainText(), code);
+        QVERIFY(!edit.document()->isModified());
+        QVERIFY(!edit.document()->isUndoAvailable());
+    }
+
+    void upgradeAssets()
+    {
+        using Tool = ToolDownloadWorker;
+        const auto prefix = "https://github.com/" + Tool::releaseRepository(Tool::Apktool) + "/releases/download/";
+        const auto url = prefix + "v3.0.3/apktool_3.0.3.jar";
+        const auto json = QString(
+            "{\"assets\":[{\"browser_download_url\":\"%1\",\"digest\":\"sha256:abcd\"}]}").arg(url).toUtf8();
+        const auto asset = ToolUpdates::release(Tool::Apktool, json, QVersionNumber(3, 0, 3));
+        QCOMPARE(asset.url, url);
+        QCOMPARE(asset.sha256, "abcd");
+        QVERIFY(ToolUpdates::release(Tool::Apktool, json, QVersionNumber(3, 0, 2)).url.isEmpty());
+        QVERIFY(ToolUpdates::release(Tool::Jadx, json, QVersionNumber(3, 0, 3)).url.isEmpty());
+        QVERIFY(ToolUpdates::release(Tool::Java, {}, QVersionNumber(17, 0, 1)).url.isEmpty());
+    }
+
+    void cancelRunningCommand()
+    {
+        QElapsedTimer time;
+        time.start();
+        ProcessResult command;
+        QTimer::singleShot(150, qApp, [] {
+            if (auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                dialog->reject();
+            }
+        });
+        auto result = ToolTask::run(nullptr, "Test process", [&](const ToolTask::Progress &) {
+#ifdef Q_OS_WIN
+            command = ProcessUtils::runCommand("powershell.exe", {"-NoProfile", "-Command", "Start-Sleep -Seconds 8"}, 10);
+#else
+            command = ProcessUtils::runCommand("/bin/sh", {"-c", "sleep 8"}, 10);
+#endif
+            return command.code == 0;
+        });
+        QCOMPARE(result, ToolTask::Cancelled);
+        QCOMPARE(command.code, ProcessResult::Cancelled);
+        QVERIFY(time.elapsed() < 5000);
     }
 
     void nativeSmaliAnalysis()

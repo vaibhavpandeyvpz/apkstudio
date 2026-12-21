@@ -26,13 +26,26 @@ public:
     bool save();
     void applyAppearance();
     void completeSmali();
+    void toggleComment();
+    void setOverview(const Smali::Overview &overview, bool showCounts);
+    int lensHeight(const QTextBlock &block) const;
+    QString hoverText(int line, int column) const;
+signals:
+    void referencesRequested(const QString &symbol);
+public:
     QList<Smali::Diagnostic> diagnostics();
 protected:
-    void keyPressEvent(QKeyEvent *event);
+    bool viewportEvent(QEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
     void paintEvent(QPaintEvent *event);
     void resizeEvent(QResizeEvent *event);
     void wheelEvent(QWheelEvent *event);
 private:
+    bool pairCharacter(QKeyEvent *event);
+    Smali::Overview m_Overview;
+    bool m_ShowCounts = false;
+    struct Lens { QRect rect; QString symbol; };
+    QList<Lens> m_Lenses;
     void setupSmali();
     void analyzeSmali();
     QCompleter *m_Completer = nullptr;

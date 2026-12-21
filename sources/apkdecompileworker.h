@@ -19,7 +19,7 @@ class ApkDecompileWorker : public QObject
     Q_OBJECT
 public:
     explicit ApkDecompileWorker(const QString &apk, const QString &folder, const DecompileOptions &options, QObject *parent = nullptr);
-    void decompile();
+    bool decompile();
 private:
     QString m_Apk;
     QString m_Folder;

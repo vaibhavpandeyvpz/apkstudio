@@ -34,6 +34,17 @@ private:
     QPushButton *m_Open;
 };
 
+class TypeHierarchyDialog : public QDialog
+{
+public:
+    TypeHierarchyDialog(const Smali::Overview &data, const QString &type, QWidget *parent);
+    SearchMatch selectedMatch() const;
+private:
+    void expand(QTreeWidgetItem *item);
+    QTreeWidget *m_Tree;
+    Smali::Overview m_Data;
+};
+
 class CallHierarchyDialog : public QDialog
 {
     Q_OBJECT

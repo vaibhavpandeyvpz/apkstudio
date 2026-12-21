@@ -1,4 +1,11 @@
 #include <QDebug>
+#include <QThread>
+#include <QDeadlineTimer>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#else
+#include <signal.h>
+#endif
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
@@ -25,8 +32,6 @@ static QStringList redactSensitiveArguments(const QStringList &args)
     return safe;
 }
 
-ProcessOutput* ProcessOutput::m_Self = nullptr;
-
 void ProcessOutput::emitCommandFinished(const ProcessResult &result)
 {
     emit commandFinished(result);
@@ -44,10 +49,8 @@ ProcessOutput *ProcessOutput::instance()
 #else
     qRegisterMetaType<ProcessResult>();
 #endif
-    if (!m_Self) {
-        m_Self = new ProcessOutput();
-    }
-    return m_Self;
+    static auto output = new ProcessOutput();
+    return output;
 }
 
 QString ProcessUtils::adbExe()
@@ -129,6 +132,10 @@ ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &ar
 #ifdef QT_DEBUG
     qDebug() << "Running" << exe << redactSensitiveArguments(args);
 #endif
+    auto interrupted = [] { return QThread::currentThread()->isInterruptionRequested(); };
+    if (interrupted()) {
+        return {ProcessResult::Cancelled, {}, {}};
+    }
     ProcessOutput::instance()->emitCommandStarting(exe, redactSensitiveArguments(args));
     QProcess process;
     process.setProcessChannelMode(QProcess::MergedChannels);
@@ -176,15 +183,46 @@ ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &ar
         process.setArguments(args);
     }
     process.setProcessEnvironment(env);
+#ifdef Q_OS_UNIX
+    process.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
+#endif
     process.start(QIODevice::ReadOnly);
     if (process.waitForStarted(timeout * 1000)) {
-        if (!process.waitForFinished(timeout * 1000)) {
+        // Launchers such as jadx.bat start a JVM. Stop the whole job when
+        // cancelled so it cannot keep writing into a subsequent build.
+#ifdef Q_OS_WIN
+        HANDLE job = CreateJobObjectW(nullptr, nullptr);
+        HANDLE child = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, DWORD(process.processId()));
+        const bool grouped = job && child && AssignProcessToJobObject(job, child);
+        if (child) {
+            CloseHandle(child);
+        }
+#endif
+        QDeadlineTimer deadline(timeout * 1000);
+        while (process.state() != QProcess::NotRunning && !interrupted() && !deadline.hasExpired()) {
+            process.waitForFinished(75);
+        }
+        if (process.state() != QProcess::NotRunning) {
+#ifdef Q_OS_WIN
+            if (grouped) {
+                TerminateJobObject(job, 1);
+            }
+#else
+            if (process.processId() > 0) {
+                ::kill(-pid_t(process.processId()), SIGKILL);
+            }
+#endif
             process.kill();
             process.waitForFinished(5000);
-            result.code = -2;
+            result.code = interrupted() ? ProcessResult::Cancelled : -2;
         } else {
-            result.code = process.exitCode();
+            result.code = process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
         }
+#ifdef Q_OS_WIN
+        if (job) {
+            CloseHandle(job);
+        }
+#endif
         const QString output = QString::fromLocal8Bit(process.readAllStandardOutput());
         result.output = output.split(QRegularExpression(REGEXP_CRLF), Qt::SkipEmptyParts);
     } else {

@@ -2,6 +2,7 @@
 #define TOOLDOWNLOADDIALOG_H
 
 #include <QDialog>
+#include <QMap>
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
@@ -13,12 +14,15 @@ class ToolDownloadDialog : public QDialog
 {
     Q_OBJECT
 public:
-    explicit ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType> &tools, QWidget *parent = nullptr);
+    explicit ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType> &tools, QWidget *parent = nullptr,
+        const QMap<ToolDownloadWorker::ToolType, ToolDownloadWorker::Release> &releases = {});
     QList<QString> downloadedPaths() const { return m_DownloadedPaths; }
     bool wasSuccessful() const { return m_Success; }
 
+signals:
+    void cancelRequested();
 protected:
-    void closeEvent(QCloseEvent *event) override;
+    void reject() override;
 
 private slots:
     void handleProgress(int percentage, const QString &message);
@@ -30,6 +34,7 @@ private:
     void startNextDownload();
     QString getToolName(ToolDownloadWorker::ToolType tool) const;
     
+    QMap<ToolDownloadWorker::ToolType, ToolDownloadWorker::Release> m_Releases;
     QList<ToolDownloadWorker::ToolType> m_Tools;
     int m_CurrentToolIndex;
     QProgressBar *m_ProgressBar;
@@ -38,6 +43,7 @@ private:
     QLabel *m_ToolLabel;
     QPushButton *m_CancelButton;
     QList<QString> m_DownloadedPaths;
+    bool m_Advance = false;
     bool m_Success;
     bool m_Cancelled;
     ToolDownloadWorker *m_CurrentWorker;

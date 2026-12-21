@@ -5,9 +5,9 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
-#include <QPromise>
+#include "tooltask.h"
 #include <QPushButton>
-#include <QThreadPool>
+#include <QTimer>
 #include <QVBoxLayout>
 
 FrameworkDialog::FrameworkDialog(int major, QWidget *parent)
@@ -34,6 +34,7 @@ FrameworkDialog::FrameworkDialog(int major, QWidget *parent)
     layout->addWidget(m_Status = new QLabel(this));
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     m_Clear = buttons->addButton(tr("Clear cache..."), QDialogButtonBox::DestructiveRole);
+    m_Clear->setEnabled(false);
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(m_List, &QPushButton::clicked, this, [this] { run(false); });
@@ -53,26 +54,9 @@ FrameworkDialog::FrameworkDialog(int major, QWidget *parent)
     };
     connect(m_Scope, &QComboBox::currentIndexChanged, this, reset);
     connect(m_Tag, &QLineEdit::textChanged, this, reset);
-    connect(&m_Work, &QFutureWatcherBase::finished, this, [this] {
-        const auto result = m_Work.result();
-        const bool cleared = m_Clearing;
-        m_Clearing = false;
-        if (cleared && result.code == 0) {
-            run(false);
-            return;
-        }
-        m_Output->setPlainText((result.output + result.error).join('\n'));
-        if (result.code != 0) {
-            m_Status->setText(tr("Apktool command failed. Check the console."));
-        } else {
-            m_Status->setText(result.output.isEmpty() ? tr("No cached frameworks in this selection.") : tr("Cache listing complete."));
-        }
-        m_Clear->setEnabled(result.code == 0 && !result.output.isEmpty());
-        updateControls();
-    });
     updateControls();
     if (m_List->isEnabled()) {
-        run(false);
+        QTimer::singleShot(0, this, [this] { run(false); });
     } else {
         m_Status->setText(tr("Configure Java and Apktool in Settings and wait for version detection."));
     }
@@ -97,7 +81,7 @@ QStringList FrameworkDialog::arguments(int major, bool clear, bool all, const QS
 
 void FrameworkDialog::updateControls()
 {
-    const bool ready = !m_Work.isRunning() && m_Major >= 2
+    const bool ready = m_Major >= 2
         && !ProcessUtils::javaExe().isEmpty() && !ProcessUtils::apktoolJar().isEmpty();
     const bool tagged = m_Scope->currentIndex() == 1;
     m_Tag->setVisible(tagged);
@@ -117,22 +101,29 @@ void FrameworkDialog::run(bool clear)
     const auto tag = m_Scope->currentIndex() == 1 ? m_Tag->text().trimmed() : QString();
     QStringList args{QString("-Xmx%1m").arg(ProcessUtils::javaHeapSize()), "-jar", jar};
     args << arguments(m_Major, clear, m_Scope->currentIndex() == 2, tag);
-    m_Clearing = clear;
     m_Clear->setEnabled(false);
-    m_Status->setText(clear ? tr("Clearing cache...") : tr("Listing frameworks..."));
-    QPromise<ProcessResult> task;
-    task.start();
-    m_Work.setFuture(task.future());
-    updateControls();
-    QThreadPool::globalInstance()->start([java, args, task = std::move(task)]() mutable {
-        task.addResult(ProcessUtils::runCommand(java, args, 60));
-        task.finish();
-    });
-}
-
-void FrameworkDialog::reject()
-{
-    if (!m_Clearing) {
-        QDialog::reject();
+    ProcessResult result;
+    const auto status = ToolTask::run(this, clear ? tr("Clearing cache") : tr("Listing frameworks"),
+        [&](const ToolTask::Progress &) {
+            result = ProcessUtils::runCommand(java, args, 60);
+            return result.code == 0;
+        });
+    if (status == ToolTask::Cancelled) {
+        m_Status->setText(tr("Cancelled. Refresh to check the cache."));
+        m_Output->clear();
+        updateControls();
+        return;
     }
+    if (clear && status == ToolTask::Succeeded) {
+        run(false);
+        return;
+    }
+    m_Output->setPlainText((result.output + result.error).join('\n'));
+    if (status == ToolTask::Failed) {
+        m_Status->setText(tr("Apktool command failed. Check the console."));
+    } else {
+        m_Status->setText(result.output.isEmpty() ? tr("No cached frameworks in this selection.") : tr("Cache listing complete."));
+    }
+    m_Clear->setEnabled(status == ToolTask::Succeeded && !result.output.isEmpty());
+    updateControls();
 }

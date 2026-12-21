@@ -82,6 +82,8 @@ set(SOURCES
     sources/imageviewerwidget.cpp
     sources/keystoregeneratedialog.cpp
     sources/keystoregenerateworker.cpp
+    sources/manifest.cpp
+    sources/manifest.h
     sources/mainwindow.cpp
     sources/workspace.cpp
     sources/processutils.cpp
@@ -96,6 +98,8 @@ set(SOURCES
     sources/themedsyntaxhighlighter.cpp
     sources/tooldownloaddialog.cpp
     sources/tooldownloadworker.cpp
+    sources/tooltask.cpp
+    sources/tooltask.h
     sources/toolupdates.cpp
     sources/versionresolveworker.cpp
 )

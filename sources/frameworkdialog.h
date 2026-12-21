@@ -1,7 +1,6 @@
 #pragma once
 
 #include <QDialog>
-#include <QFutureWatcher>
 #include "processutils.h"
 
 class QComboBox;
@@ -19,7 +18,6 @@ public:
 private:
     void run(bool clear);
     void updateControls();
-    void reject() override;
 
     int m_Major;
     QComboBox *m_Scope;
@@ -28,6 +26,4 @@ private:
     QLabel *m_Status;
     QPushButton *m_List;
     QPushButton *m_Clear;
-    QFutureWatcher<ProcessResult> m_Work;
-    bool m_Clearing = false;
 };

@@ -2,13 +2,14 @@
 #define MAINWINDOW_H
 
 #include <QDockWidget>
+#include <QFutureWatcher>
+#include <QTimer>
 #include <QListWidget>
 #include <QToolButton>
 #include <QLabel>
 #include <QListView>
 #include <QMainWindow>
 #include <QMap>
-#include <QProgressDialog>
 #include <QStackedWidget>
 #include <QLineEdit>
 #include <QSortFilterProxyModel>
@@ -83,7 +84,13 @@ private:
     QToolBar *m_MainToolBar;
     QStandardItemModel *m_ModelOpenFiles;
     QSortFilterProxyModel *m_FilesProxyModel;
-    QProgressDialog *m_ProgressDialog;
+    QAction *m_ActionDeploy;
+    QAction *m_ActionLauncher;
+    void showLauncher();
+    QString manifestText(const QString &folder);
+    void buildProject(bool deploy);
+    void refreshBuildOutput(const QString &folder, const QString &output);
+    void refreshSignedFile(const QString &apk);
     QTreeWidget *m_ProjectsTree;
     QLabel *m_Breadcrumb;
     QToolButton *m_StatusCursor;
@@ -114,7 +121,16 @@ private:
     void removeTab(int index);
     void updateSaveAll();
     QString activeProjectFolder() const;
-    void navigateSmali(Smali::Lookup lookup);
+    void navigateSmali(Smali::Lookup lookup, const QString &target = {});
+    void updateSmaliOverview();
+    void invalidateOverview(bool edited = false);
+    bool m_OverviewDirty = false;
+    QHash<QString, QString> smaliBuffers() const;
+    Smali::Overview m_Overview;
+    QFutureWatcher<Smali::Overview> m_OverviewJob;
+    QTimer m_OverviewDelay;
+    QString m_OverviewRoot;
+    QAction *m_ActionCounts;
     void goBack();
     QString projectForFile(const QString &path) const;
     void updateBuildActions();
@@ -152,16 +168,7 @@ private slots:
     void handleCommandFinished(const ProcessResult &result);
     void handleCommandStarting(const QString &exe, const QStringList &args);
     void handleCursorPositionChanged();
-    void handleDecompileFailed(const QString &apk);
-    void handleDecompileFinished(const QString &apk, const QString &folder, const QStringList &warnings);
-    void handleDecompileProgress(const int percent, const QString &message);
     void handleFilesSelectionChanged(const QItemSelection &selected, const QItemSelection &deselected);
-    void handleInstallFailed(const QString &apk);
-    void handleInstallFinished(const QString &apk);
-    void handleRecompileFailed(const QString &folder);
-    void handleRecompileFinished(const QString &folder);
-    void handleSignFailed(const QString &apk);
-    void handleSignFinished(const QString &apk);
     void handleTabChanged(const int index);
     void handleTabCloseRequested(const int index);
     void handleFilesSearchChanged(const QString &text);

@@ -1,4 +1,5 @@
 #include <QDebug>
+#include <QSettings>
 #include "apksignworker.h"
 #include "processutils.h"
 
@@ -7,7 +8,21 @@ ApkSignWorker::ApkSignWorker(const QString &apk, const QString &keystore, const 
 {
 }
 
-void ApkSignWorker::sign()
+bool ApkSignWorker::signConfigured(const QString &path)
+{
+    QSettings settings;
+    const auto key = settings.value("signing_keystore").toString();
+    const auto alias = settings.value("signing_alias").toString();
+    if (key.isEmpty() != alias.isEmpty()) {
+        return false;
+    }
+    ApkSignWorker worker(path, key, settings.value("signing_keystore_password").toString(),
+                         alias, settings.value("signing_alias_password").toString(),
+                         settings.value("signing_zipalign", true).toBool());
+    return worker.sign();
+}
+
+bool ApkSignWorker::sign()
 {
     emit started();
 #ifdef QT_DEBUG
@@ -18,7 +33,7 @@ void ApkSignWorker::sign()
     if (java.isEmpty() || uas.isEmpty()) {
         emit signFailed(m_Apk);
         emit finished();
-        return;
+        return false;
     }
     QString heap("-Xmx%1m");
     heap = heap.arg(QString::number(ProcessUtils::javaHeapSize()));
@@ -41,8 +56,9 @@ void ApkSignWorker::sign()
     if (result.code != 0) {
         emit signFailed(m_Apk);
         emit finished();
-        return;
+        return false;
     }
     emit signFinished(m_Apk);
     emit finished();
+    return true;
 }

@@ -7,7 +7,7 @@ AdbInstallWorker::AdbInstallWorker(const QString &apk, const QString &deviceId, 
 {
 }
 
-void AdbInstallWorker::install()
+bool AdbInstallWorker::install()
 {
     emit started();
 #ifdef QT_DEBUG
@@ -17,7 +17,7 @@ void AdbInstallWorker::install()
     if (adb.isEmpty()) {
         emit installFailed(m_Apk);
         emit finished();
-        return;
+        return false;
     }
     QStringList args;
     if (!m_DeviceId.isEmpty()) {
@@ -31,8 +31,9 @@ void AdbInstallWorker::install()
     if (result.code != 0) {
         emit installFailed(m_Apk);
         emit finished();
-        return;
+        return false;
     }
     emit installFinished(m_Apk);
     emit finished();
+    return true;
 }

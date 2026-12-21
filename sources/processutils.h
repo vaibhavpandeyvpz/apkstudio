@@ -8,7 +8,8 @@
 #define PROCESS_TIMEOUT_SECS 5 * 60
 
 struct ProcessResult {
-    int code;
+    static constexpr int Cancelled = -3;
+    int code = -1;
     QStringList error;
     QStringList output;
 };
@@ -20,8 +21,6 @@ public:
     void emitCommandFinished(const ProcessResult &result);
     void emitCommandStarting(const QString &exe, const QStringList &args);
     static ProcessOutput *instance();
-private:
-    static ProcessOutput *m_Self;
 signals:
     void commandFinished(const ProcessResult &result);
     void commandStarting(const QString &exe, const QStringList &args);

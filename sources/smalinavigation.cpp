@@ -129,6 +129,103 @@ void visitProject(const QString &root, const QHash<QString, QString> &buffers, c
 }
 }
 
+QString Smali::declarationName(const QString &line, QString owner)
+{
+    return declaration(codeOnly(line), owner).name;
+}
+
+QFuture<Smali::Overview> Smali::overview(const QString &root, const QHash<QString, QString> &buffers,
+                                         const Overview &previous)
+{
+    QPromise<Overview> promise;
+    promise.start();
+    auto future = promise.future();
+    QThreadPool::globalInstance()->start([root, buffers, previous, task = std::move(promise)]() mutable {
+        Overview data;
+        const auto scan = [&](const QString &path, QTextStream &input, bool remove) {
+            QString owner;
+            int number = 0;
+            while (!input.atEnd() && !task.isCanceled()) {
+                const QString line = input.readLine();
+                ++number;
+                if (!line.contains(';') && !line.contains(".method") && !line.contains(".field")) {
+                    continue;
+                }
+                const auto code = codeOnly(line);
+                const auto token = declaration(code, owner);
+                if (token.length && !owner.isEmpty()) {
+                    if (remove) {
+                        data.definitions.remove(token.name);
+                    } else {
+                        data.definitions.insert(token.name, {path, number, line, token.start, token.length});
+                        if (token.name == owner) {
+                            data.owners.insert(path, owner);
+                        }
+                    }
+                }
+                const auto trimmed = QStringView(code).trimmed();
+                const bool parent = trimmed.startsWith(u".super ") || trimmed.startsWith(u".implements ")
+                    || trimmed.startsWith(u".super\t") || trimmed.startsWith(u".implements\t");
+                for (const auto &ref : references(code)) {
+                    if (token.length && ref.start == token.start) {
+                        continue;
+                    }
+                    if (remove) {
+                        if (--data.counts[ref.name] <= 0) {
+                            data.counts.remove(ref.name);
+                        }
+                        if (parent) {
+                            data.parents.remove(owner, ref.name);
+                            data.children.remove(ref.name, owner);
+                        }
+                        continue;
+                    }
+                    ++data.counts[ref.name];
+                    if (parent && !owner.isEmpty() && !data.parents.contains(owner, ref.name)) {
+                        data.parents.insert(owner, ref.name);
+                        data.children.insert(ref.name, owner);
+                    }
+                }
+            }
+        };
+        // Keep text only for open editors. After typing, subtract the previous
+        // contributions of changed buffers before adding their new declarations.
+        bool incremental = previous.root == root;
+        QStringList changed;
+        for (auto it = buffers.cbegin(); incremental && it != buffers.cend(); ++it) {
+            if (!previous.openSources.contains(it.key())) {
+                incremental = false;
+            } else if (previous.openSources.value(it.key()) != it.value()) {
+                changed << it.key();
+            }
+        }
+        if (incremental) {
+            data = previous;
+            for (bool remove : {true, false}) {
+                for (const auto &path : changed) {
+                    if (remove) {
+                        data.owners.remove(path);
+                    }
+                    auto source = (remove ? previous.openSources : buffers).value(path);
+                    QTextStream input(&source, QIODevice::ReadOnly);
+                    scan(path, input, remove);
+                }
+            }
+        } else {
+            data.root = root;
+            visitProject(root, buffers, {}, task, [&](const QString &path, QTextStream &input) {
+                scan(path, input, false);
+            });
+        }
+        data.openSources = buffers;
+        if (!task.isCanceled()) {
+            task.addResult(std::move(data));
+        }
+        task.finish();
+    });
+    return future;
+}
+
 QString Smali::symbolAt(const QString &source, int line, int column)
 {
     QString buffer = source;

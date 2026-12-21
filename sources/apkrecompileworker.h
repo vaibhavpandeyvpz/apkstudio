@@ -2,6 +2,7 @@
 #define APKRECOMPILEWORKER_H
 
 #include <QObject>
+#include "tooltask.h"
 #include <QStringList>
 
 class ApkRecompileWorker : public QObject
@@ -9,7 +10,9 @@ class ApkRecompileWorker : public QObject
     Q_OBJECT
 public:
     explicit ApkRecompileWorker(const QString &folder, const QStringList &arguments, QObject *parent = nullptr);
-    void recompile();
+    bool recompile();
+    static bool deploy(const QString &folder, const QStringList &arguments, const QString &serial,
+                       const ToolTask::Progress &progress, QString &output, QString &error);
 private:
     QString m_Folder;
     QStringList m_Arguments;

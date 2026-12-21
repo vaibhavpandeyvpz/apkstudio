@@ -6,18 +6,16 @@
 #include <QPushButton>
 #include <QSettings>
 #include "keystoregeneratedialog.h"
+#include "tooltask.h"
 #include "keystoregenerateworker.h"
 #include "signingconfigwidget.h"
 
 SigningConfigWidget::SigningConfigWidget(QWidget *parent)
-    : QWidget(parent), m_ProgressDialog(nullptr)
+    : QWidget(parent)
 {
     setLayout(buildLayout());
     m_EditKeystore->selectAll();
     m_EditKeystore->setFocus();
-    m_PendingKeystorePassword.clear();
-    m_PendingAlias.clear();
-    m_PendingAliasPassword.clear();
 }
 
 QString SigningConfigWidget::alias() const
@@ -102,80 +100,28 @@ void SigningConfigWidget::handleGenerateKeystore()
         return;
     }
     
-    // Store dialog values for later use
-    m_PendingKeystorePassword = dialog.keystorePassword();
-    m_PendingAlias = dialog.alias();
-    m_PendingAliasPassword = dialog.aliasPassword();
-    
-    // Create worker thread
-    auto thread = new QThread();
-    auto worker = new KeystoreGenerateWorker(
-        dialog.keystorePath(),
-        dialog.keystorePassword(),
-        dialog.alias(),
-        dialog.aliasPassword(),
-        dialog.validity(),
-        dialog.keyAlgorithm(),
-        dialog.keySize()
-    );
-    worker->moveToThread(thread);
-    
-    connect(thread, &QThread::started, worker, &KeystoreGenerateWorker::generate);
-    connect(worker, &KeystoreGenerateWorker::generateFinished, this, &SigningConfigWidget::handleKeystoreGenerated);
-    connect(worker, &KeystoreGenerateWorker::generateFailed, this, &SigningConfigWidget::handleKeystoreGenerateFailed);
-    connect(worker, &KeystoreGenerateWorker::finished, thread, &QThread::quit);
-    connect(worker, &KeystoreGenerateWorker::finished, worker, &QObject::deleteLater);
-    connect(worker, &KeystoreGenerateWorker::finished, this, &SigningConfigWidget::handleKeystoreGenerateFinished);
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    
-    // Show progress dialog
-    m_ProgressDialog = new QProgressDialog(this);
-    m_ProgressDialog->setCancelButton(nullptr);
-    m_ProgressDialog->setLabelText(tr("Generating keystore..."));
-    m_ProgressDialog->setRange(0, 0); // Indeterminate
-    m_ProgressDialog->setWindowFlags(m_ProgressDialog->windowFlags() & ~Qt::WindowCloseButtonHint);
-    m_ProgressDialog->setWindowTitle(tr("Generate Keystore"));
-    
-    thread->start();
-    m_ProgressDialog->exec();
-}
-
-void SigningConfigWidget::handleKeystoreGenerated(const QString &keystorePath)
-{
-    // Close progress dialog
-    if (m_ProgressDialog) {
-        m_ProgressDialog->close();
-        m_ProgressDialog = nullptr;
-    }
-    
-    // Populate fields with generated keystore information
-    m_EditKeystore->setText(QDir::toNativeSeparators(keystorePath));
-    m_EditKeystorePassword->setText(m_PendingKeystorePassword);
-    m_EditAlias->setText(m_PendingAlias);
-    m_EditAliasPassword->setText(m_PendingAliasPassword);
-    
-    // Clear stored values
-    m_PendingKeystorePassword.clear();
-    m_PendingAlias.clear();
-    m_PendingAliasPassword.clear();
-    
-    QMessageBox::information(this, tr("Keystore Generated"), tr("Keystore generated successfully!"));
-}
-
-void SigningConfigWidget::handleKeystoreGenerateFailed(const QString &error)
-{
-    if (m_ProgressDialog) {
-        m_ProgressDialog->close();
-        m_ProgressDialog = nullptr;
-    }
-    
-    QMessageBox::critical(this, tr("Keystore Generation Failed"), error);
-}
-
-void SigningConfigWidget::handleKeystoreGenerateFinished()
-{
-    if (m_ProgressDialog) {
-        m_ProgressDialog->close();
-        m_ProgressDialog = nullptr;
+    const auto path = dialog.keystorePath();
+    const auto password = dialog.keystorePassword();
+    const auto alias = dialog.alias();
+    const auto keyPassword = dialog.aliasPassword();
+    const auto validity = dialog.validity();
+    const auto algorithm = dialog.keyAlgorithm();
+    const auto size = dialog.keySize();
+    QString error;
+    const auto result = ToolTask::run(this, tr("Generating keystore"), [&](const ToolTask::Progress &report) {
+        KeystoreGenerateWorker worker(path, password, alias, keyPassword, validity, algorithm, size);
+        connect(&worker, &KeystoreGenerateWorker::generateProgress, &worker, report);
+        connect(&worker, &KeystoreGenerateWorker::generateFailed, &worker, [&](const QString &message) { error = message; });
+        worker.generate();
+        return error.isEmpty();
+    });
+    if (result == ToolTask::Failed) {
+        QMessageBox::critical(this, tr("Keystore generation failed"), error);
+    } else if (result == ToolTask::Succeeded) {
+        m_EditKeystore->setText(QDir::toNativeSeparators(path));
+        m_EditKeystorePassword->setText(password);
+        m_EditAlias->setText(alias);
+        m_EditAliasPassword->setText(keyPassword);
+        QMessageBox::information(this, tr("Keystore generated"), tr("Keystore generated successfully."));
     }
 }

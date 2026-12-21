@@ -220,3 +220,78 @@ SearchMatch CallHierarchyDialog::selectedMatch() const
     const auto item = m_Tree->currentItem();
     return item && item->parent() ? m_Graph.sites.at(item->data(0, Qt::UserRole + 1).toInt()).site : SearchMatch{};
 }
+
+TypeHierarchyDialog::TypeHierarchyDialog(const Smali::Overview &data, const QString &type, QWidget *parent)
+    : QDialog(parent), m_Data(data)
+{
+    setWindowTitle(tr("Type hierarchy"));
+    resize(760, 440);
+    auto layout = new QVBoxLayout(this);
+    m_Tree = new QTreeWidget(this);
+    m_Tree->setHeaderLabels({tr("Class or interface"), tr("Declared in")});
+    m_Tree->setColumnWidth(0, 460);
+    m_Tree->setExpandsOnDoubleClick(false);
+    m_Tree->setAccessibleName(tr("Type hierarchy"));
+    layout->addWidget(m_Tree);
+    auto buttons = new QDialogButtonBox(QDialogButtonBox::Open | QDialogButtonBox::Cancel, this);
+    layout->addWidget(buttons);
+    auto open = buttons->button(QDialogButtonBox::Open);
+    open->setEnabled(false);
+    connect(m_Tree, &QTreeWidget::itemExpanded, this, &TypeHierarchyDialog::expand);
+    connect(m_Tree, &QTreeWidget::currentItemChanged, this, [this, open] {
+        open->setEnabled(!selectedMatch().filePath.isEmpty());
+    });
+    connect(m_Tree, &QTreeWidget::itemActivated, this, [this] {
+        if (!selectedMatch().filePath.isEmpty()) {
+            accept();
+        }
+    });
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    for (bool up : {true, false}) {
+        const auto title = up ? tr("Parents and interfaces") : tr("Subclasses and implementers");
+        auto root = new QTreeWidgetItem(m_Tree, {title + "   " + type});
+        root->setData(0, Qt::UserRole, type);
+        root->setData(1, Qt::UserRole, up);
+        expand(root);
+        if (!root->childCount()) {
+            new QTreeWidgetItem(root, {tr("None found")});
+        }
+        root->setExpanded(true);
+    }
+}
+
+void TypeHierarchyDialog::expand(QTreeWidgetItem *item)
+{
+    if (item->childCount()) {
+        return;
+    }
+    const bool up = item->data(1, Qt::UserRole).toBool();
+    const auto &edges = up ? m_Data.parents : m_Data.children;
+    auto names = edges.values(item->data(0, Qt::UserRole).toString());
+    std::sort(names.begin(), names.end());
+    for (const auto &name : names) {
+        bool cycle = false;
+        for (auto p = item; p; p = p->parent()) {
+            if (p->data(0, Qt::UserRole).toString() == name) {
+                cycle = true;
+                break;
+            }
+        }
+        const auto match = m_Data.definitions.value(name);
+        const auto path = match.filePath.isEmpty() ? tr("External type") : QDir(m_Data.root).relativeFilePath(match.filePath);
+        auto child = new QTreeWidgetItem(item, {name + (cycle ? tr(" (cycle)") : QString()), path});
+        child->setData(0, Qt::UserRole, name);
+        child->setData(1, Qt::UserRole, up);
+        child->setToolTip(1, path.toHtmlEscaped());
+        if (!cycle && edges.contains(name)) {
+            child->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+        }
+    }
+}
+
+SearchMatch TypeHierarchyDialog::selectedMatch() const
+{
+    auto item = m_Tree->currentItem();
+    return item ? m_Data.definitions.value(item->data(0, Qt::UserRole).toString()) : SearchMatch{};
+}

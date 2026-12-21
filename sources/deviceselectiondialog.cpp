@@ -3,7 +3,8 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMessageBox>
-#include <QProgressDialog>
+#include "tooltask.h"
+#include <QTimer>
 #include <QPushButton>
 #include <QThread>
 #include <QVBoxLayout>
@@ -11,7 +12,7 @@
 #include "devicelistworker.h"
 
 DeviceSelectionDialog::DeviceSelectionDialog(QWidget *parent)
-    : QDialog(parent), m_ProgressDialog(nullptr)
+    : QDialog(parent)
 {
     setWindowTitle(tr("Select device"));
     setMinimumSize(480, 240);
@@ -57,7 +58,7 @@ DeviceSelectionDialog::DeviceSelectionDialog(QWidget *parent)
     layout->setContentsMargins(16, 16, 16, 16);
     layout->setSpacing(10);
 
-    refreshDevices();
+    QTimer::singleShot(0, this, &DeviceSelectionDialog::refreshDevices);
 }
 
 QString DeviceSelectionDialog::selectedDeviceSerial() const
@@ -74,43 +75,20 @@ void DeviceSelectionDialog::refreshDevices()
     m_DeviceTree->clear();
     m_Devices.clear();
     m_RefreshButton->setEnabled(false);
-    startDeviceListWorker();
-}
-
-void DeviceSelectionDialog::startDeviceListWorker()
-{
-    // Show indeterminate progress dialog
-    if (!m_ProgressDialog) {
-        m_ProgressDialog = new QProgressDialog(this);
-        m_ProgressDialog->setCancelButton(nullptr);
-        m_ProgressDialog->setRange(0, 0); // Indeterminate
-        m_ProgressDialog->setLabelText(tr("Refreshing..."));
-        m_ProgressDialog->setWindowFlags(m_ProgressDialog->windowFlags() & ~Qt::WindowCloseButtonHint);
-        m_ProgressDialog->setWindowTitle(tr("Loading devices"));
-        m_ProgressDialog->setModal(true);
-    }
-    m_ProgressDialog->show();
-    
-    auto thread = new QThread(this);
-    auto worker = new DeviceListWorker();
-    worker->moveToThread(thread);
-    
-    connect(thread, &QThread::started, worker, &DeviceListWorker::listDevices);
-    connect(worker, &DeviceListWorker::devicesListed, this, &DeviceSelectionDialog::handleDevicesListed);
-    connect(worker, &DeviceListWorker::error, this, &DeviceSelectionDialog::handleDeviceListError);
-    connect(worker, &DeviceListWorker::finished, thread, &QThread::quit);
-    connect(worker, &DeviceListWorker::finished, worker, &QObject::deleteLater);
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    connect(thread, &QThread::finished, this, &DeviceSelectionDialog::handleWorkerFinished);
-    
-    thread->start();
-}
-
-void DeviceSelectionDialog::handleWorkerFinished()
-{
+    QList<DeviceInfo> devices;
+    QString error;
+    const auto result = ToolTask::run(this, tr("Loading devices"), [&](const ToolTask::Progress &) {
+        DeviceListWorker worker;
+        connect(&worker, &DeviceListWorker::devicesListed, &worker, [&](const QList<DeviceInfo> &list) { devices = list; });
+        connect(&worker, &DeviceListWorker::error, &worker, [&](const QString &message) { error = message; });
+        worker.listDevices();
+        return error.isEmpty();
+    });
     m_RefreshButton->setEnabled(true);
-    if (m_ProgressDialog) {
-        m_ProgressDialog->hide();
+    if (result == ToolTask::Succeeded) {
+        handleDevicesListed(devices);
+    } else if (result == ToolTask::Failed) {
+        handleDeviceListError(error);
     }
 }
 

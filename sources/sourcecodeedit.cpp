@@ -1,4 +1,8 @@
 #include <QApplication>
+#include <QDir>
+#include <QToolTip>
+#include <QHelpEvent>
+#include <QRegularExpression>
 #include <QAbstractItemView>
 #include <QCompleter>
 #include <QStringListModel>
@@ -15,6 +19,33 @@
 #include "studio.h"
 
 #define TAB_STOP_WIDTH 4
+
+namespace {
+// Reserve space in the view only. Extra document blocks would break offsets,
+// syntax highlighting, undo and the exact bytes written by Save.
+class SmaliLayout final : public QPlainTextDocumentLayout
+{
+public:
+    explicit SmaliLayout(SourceCodeEdit *editor)
+        : QPlainTextDocumentLayout(editor->document()), m_Editor(editor) {}
+
+    QRectF blockBoundingRect(const QTextBlock &block) const override
+    {
+        auto rect = QPlainTextDocumentLayout::blockBoundingRect(block);
+        if (block.isValid() && block.isVisible() && block.layout()->lineCount()) {
+            auto line = block.layout()->lineAt(0);
+            const int height = m_Editor->lensHeight(block);
+            if (line.y() != height) {
+                line.setPosition({line.x(), qreal(height)});
+            }
+            rect.setHeight(line.height() + height + (block.next().isValid() ? 0 : document()->documentMargin()));
+        }
+        return rect;
+    }
+private:
+    SourceCodeEdit *m_Editor;
+};
+}
 
 SourceCodeEdit::SourceCodeEdit(QWidget *parent)
     : QPlainTextEdit(parent)
@@ -150,6 +181,126 @@ bool SourceCodeEdit::indentText(const bool forward)
     return true;
 }
 
+void SourceCodeEdit::toggleComment()
+{
+    if (!m_Completer || isReadOnly()) {
+        return;
+    }
+    auto cursor = textCursor();
+    const auto first = document()->findBlock(cursor.selectionStart());
+    const auto last = document()->findBlock(qMax(cursor.selectionStart(), cursor.selectionEnd() - 1));
+    const bool selection = cursor.hasSelection();
+    bool remove = true;
+    for (auto block = first; block.isValid() && block != last.next(); block = block.next()) {
+        const auto text = block.text().trimmed();
+        if (!text.isEmpty() && !text.startsWith('#')) {
+            remove = false;
+        }
+    }
+    cursor.beginEditBlock();
+    for (auto block = first; block.isValid() && block != last.next(); block = block.next()) {
+        const auto line = block.text();
+        int indent = 0;
+        while (indent < line.size() && line.at(indent).isSpace()) {
+            ++indent;
+        }
+        if (indent == line.size() && first != last) {
+            continue;
+        }
+        cursor.setPosition(block.position() + indent);
+        if (remove && indent < line.size()) {
+            cursor.deleteChar();
+            if (line.mid(indent + 1, 1) == " ") {
+                cursor.deleteChar();
+            }
+        } else {
+            cursor.insertText("# ");
+        }
+    }
+    cursor.endEditBlock();
+    if (selection) {
+        cursor.setPosition(first.position());
+        cursor.setPosition(last.position() + last.length() - 1, QTextCursor::KeepAnchor);
+        setTextCursor(cursor);
+    }
+}
+
+bool SourceCodeEdit::pairCharacter(QKeyEvent *event)
+{
+    if (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) {
+        return false;
+    }
+    auto cursor = textCursor();
+    const auto line = cursor.block().text();
+    const int column = cursor.positionInBlock();
+    const QString opens = "([{\"'";
+    const QString closes = ")]}\"'";
+    if (event->key() == Qt::Key_Backspace && !cursor.hasSelection() && column && column < line.size()) {
+        const int pair = opens.indexOf(line.at(column - 1));
+        if (pair >= 0 && closes.at(pair) == line.at(column)) {
+            cursor.beginEditBlock();
+            cursor.deletePreviousChar();
+            cursor.deleteChar();
+            cursor.endEditBlock();
+            return true;
+        }
+    }
+    const auto typed = event->text();
+    if (typed.size() != 1 || (!opens.contains(typed) && !closes.contains(typed))) {
+        return false;
+    }
+    const int index = opens.indexOf(typed);
+    if (cursor.hasSelection() && index >= 0) {
+        const auto from = cursor.selectionStart();
+        const auto to = cursor.selectionEnd();
+        cursor.beginEditBlock();
+        cursor.setPosition(to);
+        cursor.insertText(closes.mid(index, 1));
+        cursor.setPosition(from);
+        cursor.insertText(typed);
+        cursor.endEditBlock();
+        cursor.setPosition(from + 1);
+        cursor.setPosition(to + 1, QTextCursor::KeepAnchor);
+        setTextCursor(cursor);
+        return true;
+    }
+    QChar quote;
+    bool escaped = false;
+    for (int i = 0; i < column; ++i) {
+        const auto c = line.at(i);
+        if (quote.isNull()) {
+            if (c == '#') {
+                return false;
+            }
+            if (c == '"' || c == '\'') {
+                quote = c;
+            }
+        } else {
+            if (!escaped && c == quote) {
+                quote = {};
+            }
+            escaped = !escaped && c == '\\';
+        }
+    }
+    if (escaped || (!quote.isNull() && typed.at(0) != quote)) {
+        return false;
+    }
+    if (closes.contains(typed) && line.mid(column, 1) == typed) {
+        cursor.movePosition(QTextCursor::Right);
+        setTextCursor(cursor);
+        return true;
+    }
+    // '[' introduces a Smali array descriptor. It has no closing delimiter.
+    if (!quote.isNull() || index < 0 || typed == "["
+            || (column < line.size() && !line.at(column).isSpace() && !closes.contains(line.at(column)))) {
+        return false;
+    }
+    cursor.insertText(typed + closes.at(index));
+    cursor.movePosition(QTextCursor::Left);
+    setTextCursor(cursor);
+    return true;
+}
+
 void SourceCodeEdit::keyPressEvent(QKeyEvent *event)
 {
     if (isReadOnly()) {
@@ -162,6 +313,14 @@ void SourceCodeEdit::keyPressEvent(QKeyEvent *event)
         if (m_Completer->popup()->isVisible() && (key == Qt::Key_Enter || key == Qt::Key_Return
                 || key == Qt::Key_Tab || key == Qt::Key_Backtab || key == Qt::Key_Escape)) {
             event->ignore();
+            return;
+        }
+        if (key == Qt::Key_Slash && modifiers == Qt::ControlModifier) {
+            toggleComment();
+            return;
+        }
+        if (pairCharacter(event)) {
+            m_Completer->popup()->hide();
             return;
         }
         if (key == Qt::Key_Space && modifiers == Qt::ControlModifier) {
@@ -320,6 +479,9 @@ bool SourceCodeEdit::open(const QString &path)
     }
     m_Crlf = bytes.contains("\r\n");
     m_Utf8Bom = bytes.startsWith("\xef\xbb\xbf");
+    if (path.endsWith(".smali", Qt::CaseInsensitive)) {
+        document()->setDocumentLayout(new SmaliLayout(this));
+    }
     setPlainText(QString::fromUtf8(bytes));
     m_FilePath = path;
     setAccessibleName(QFileInfo(path).fileName());
@@ -349,6 +511,76 @@ void SourceCodeEdit::applyAppearance()
     m_Sidebar->update();
 }
 
+void SourceCodeEdit::setOverview(const Smali::Overview &overview, bool showCounts)
+{
+    m_Overview = overview;
+    m_Lenses.clear();
+    if (m_ShowCounts != showCounts) {
+        m_ShowCounts = showCounts;
+        viewport()->setCursor(Qt::IBeamCursor);
+        document()->markContentsDirty(0, document()->characterCount());
+        m_Sidebar->update();
+    }
+    viewport()->update();
+}
+
+int SourceCodeEdit::lensHeight(const QTextBlock &block) const
+{
+    if (!m_ShowCounts || !block.isValid()) {
+        return 0;
+    }
+    const auto text = block.text();
+    const auto trimmed = QStringView(text).trimmed();
+    if (!trimmed.startsWith(u".class") && !trimmed.startsWith(u".method") && !trimmed.startsWith(u".field")) {
+        return 0;
+    }
+    return Smali::declarationName(text, {}).isEmpty() ? 0 : fontMetrics().height();
+}
+
+QString SourceCodeEdit::hoverText(int line, int column) const
+{
+    if (m_Overview.root.isEmpty()) {
+        return {};
+    }
+    const auto symbol = Smali::symbolAt(toPlainText(), line, column);
+    const auto match = m_Overview.definitions.value(symbol);
+    if (match.filePath.isEmpty()) {
+        return {};
+    }
+    return QString("<b>%1</b><br><code>%2</code><br>%3:%4")
+        .arg(symbol.toHtmlEscaped(), match.lineText.trimmed().toHtmlEscaped(),
+             QDir(m_Overview.root).relativeFilePath(match.filePath).toHtmlEscaped()).arg(match.lineNumber);
+}
+
+bool SourceCodeEdit::viewportEvent(QEvent *event)
+{
+    if (m_Completer && event->type() == QEvent::ToolTip) {
+        auto help = static_cast<QHelpEvent *>(event);
+        const auto cursor = cursorForPosition(help->pos());
+        const auto tip = hoverText(cursor.blockNumber() + 1, cursor.positionInBlock());
+        if (!tip.isEmpty()) {
+            QToolTip::showText(help->globalPos(), tip, viewport());
+            return true;
+        }
+    }
+    if (m_ShowCounts && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseMove)) {
+        auto mouse = static_cast<QMouseEvent *>(event);
+        for (const auto &lens : std::as_const(m_Lenses)) {
+            if (lens.rect.contains(mouse->position().toPoint())) {
+                if (mouse->button() == Qt::LeftButton) {
+                    const auto symbol = lens.symbol;
+                    emit referencesRequested(symbol);
+                    return true;
+                }
+                viewport()->setCursor(Qt::PointingHandCursor);
+                return true;
+            }
+        }
+        viewport()->setCursor(Qt::IBeamCursor);
+    }
+    return QPlainTextEdit::viewportEvent(event);
+}
+
 void SourceCodeEdit::paintEvent(QPaintEvent *event)
 {
     QPlainTextEdit::paintEvent(event);
@@ -363,6 +595,30 @@ void SourceCodeEdit::paintEvent(QPaintEvent *event)
     pen.setStyle(Qt::DotLine);
     line.setPen(pen);
     line.drawLine(offset, 0, offset, viewport()->height());
+    if (!m_ShowCounts) {
+        return;
+    }
+    auto small = QApplication::font();
+    small.setPointSizeF(qMax(8.0, font().pointSizeF() - 2));
+    line.setFont(small);
+    line.setPen(palette().link().color());
+    m_Lenses.clear();
+    const QString owner = m_Overview.owners.value(m_FilePath);
+    auto block = firstVisibleBlock();
+    int top = qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
+    while (block.isValid() && top < viewport()->height()) {
+        const int height = lensHeight(block);
+        if (height) {
+            const auto symbol = Smali::declarationName(block.text(), owner);
+            const int count = m_Overview.counts.value(symbol);
+            const auto text = count == 1 ? tr("1 reference") : tr("%1 references").arg(count);
+            const QRect rect(qRound(document()->documentMargin()), top, line.fontMetrics().horizontalAdvance(text) + 8, height);
+            line.drawText(rect, Qt::AlignLeft | Qt::AlignVCenter, text);
+            m_Lenses.append({rect, symbol});
+        }
+        top += int(blockBoundingRect(block).height());
+        block = block.next();
+    }
 }
 
 void SourceCodeEdit::resizeEvent(QResizeEvent *event)
@@ -374,6 +630,7 @@ void SourceCodeEdit::resizeEvent(QResizeEvent *event)
 
 void SourceCodeEdit::setupSmali()
 {
+    viewport()->setMouseTracking(true);
     m_Completer = new QCompleter(this);
     m_Completer->setModel(new QStringListModel(m_Completer));
     m_Completer->setWidget(this);
@@ -523,7 +780,7 @@ void SourceCodeSidebarWidget::paintEvent(QPaintEvent *e)
     painter.fillRect(full, palette().color(QPalette::Base));
     while (block.isValid() && (top <= full.bottom())) {
         if (block.isVisible() && (bottom >= full.top())) {
-            QRect box(0, top, width(), m_Edit->fontMetrics().height());
+            QRect box(0, top + m_Edit->lensHeight(block), width(), m_Edit->fontMetrics().height());
             QFont font = painter.font();
             font.setFamily(m_Edit->font().family());
             font.setPointSize(m_Edit->font().pointSize());

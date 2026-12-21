@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QTemporaryDir>
 
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -21,6 +22,13 @@ public:
     };
     Q_ENUM(ToolType)
 
+    struct Release {
+        QString version;
+        QString url;
+        QByteArray sha256;
+    };
+    void setUpgrade(const Release &release) { m_Upgrade = release; }
+    static bool matchesVersion(ToolType tool, const QString &path, const QString &expected);
     explicit ToolDownloadWorker(ToolType tool, QObject *parent = nullptr);
     ~ToolDownloadWorker();
     void download();
@@ -37,6 +45,8 @@ signals:
 
 private:
     ToolType m_Tool;
+    Release m_Upgrade;
+    QTemporaryDir m_DownloadDir;
     QNetworkAccessManager *m_NetworkManager;
     QNetworkReply *m_NetworkReply;
     QFile *m_DownloadFile;

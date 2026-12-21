@@ -1,5 +1,9 @@
+#include <memory>
 #include <QDebug>
+#include <QCryptographicHash>
+#include "processutils.h"
 #include <QDir>
+#include <QDeadlineTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -31,31 +35,25 @@ ToolDownloadWorker::ToolDownloadWorker(ToolType tool, QObject *parent)
 
 ToolDownloadWorker::~ToolDownloadWorker()
 {
-    abort();
+    delete m_DownloadFile;
 }
 
 void ToolDownloadWorker::abort()
 {
-    if (m_NetworkReply) {
+    if (m_NetworkReply && m_NetworkReply->isRunning()) {
         m_NetworkReply->abort();
-        m_NetworkReply->deleteLater();
-        m_NetworkReply = nullptr;
     }
-    if (m_DownloadFile) {
-        if (m_DownloadFile->isOpen()) {
-            m_DownloadFile->close();
-        }
-        m_DownloadFile->deleteLater();
-        m_DownloadFile = nullptr;
-    }
-    // Note: m_NetworkManager is a child of this, so it will be deleted automatically
 }
 
 void ToolDownloadWorker::download()
 {
     emit started();
     
-    QString downloadUrl = getDownloadUrl();
+    QString downloadUrl = m_Upgrade.version.isEmpty() ? getDownloadUrl() : m_Upgrade.url;
+    if (QThread::currentThread()->isInterruptionRequested()) {
+        emit failed(tr("Cancelled."));
+        return;
+    }
     if (downloadUrl.isEmpty()) {
         emit failed(tr("Could not determine download URL for this tool"));
         return;
@@ -63,15 +61,14 @@ void ToolDownloadWorker::download()
 
     emit progress(0, tr("Preparing download..."));
 
-    // Create download directory
-    QString downloadDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/apkstudio_downloads";
-    QDir().mkpath(downloadDir);
-
-    QString fileName = QUrl(downloadUrl).fileName();
-    if (fileName.isEmpty()) {
-        fileName = QString("tool_%1").arg(static_cast<int>(m_Tool));
+    const QUrl url(downloadUrl);
+    const auto fileName = url.fileName();
+    if (!m_DownloadDir.isValid() || url.scheme() != "https" || fileName.isEmpty()
+            || fileName.contains('\\') || fileName == "." || fileName == "..") {
+        emit failed(tr("Invalid download location."));
+        return;
     }
-    QString filePath = downloadDir + "/" + fileName;
+    const QString filePath = m_DownloadDir.filePath(fileName);
 
     emit progress(5, tr("Downloading %1...").arg(fileName));
 
@@ -89,6 +86,7 @@ void ToolDownloadWorker::download()
     // Download file
     QNetworkRequest request;
     request.setUrl(QUrl(downloadUrl));
+    request.setTransferTimeout(60000);
     request.setRawHeader("User-Agent", "APK Studio");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
@@ -107,34 +105,34 @@ void ToolDownloadWorker::download()
     }, Qt::QueuedConnection);
 
     QObject::connect(m_NetworkReply, &QNetworkReply::readyRead, this, [this]() {
-        if (m_DownloadFile && m_DownloadFile->isOpen()) {
-            m_DownloadFile->write(m_NetworkReply->readAll());
+        const auto bytes = m_NetworkReply->readAll();
+        if (m_DownloadFile->write(bytes) != bytes.size()) {
+            m_NetworkReply->abort();
         }
-    }, Qt::QueuedConnection);
+    });
 
     QObject::connect(m_NetworkReply, &QNetworkReply::finished, this, [this, filePath, fileName]() {
-        if (!m_DownloadFile) {
-            return;
-        }
-        
-        m_DownloadFile->close();
-        
         if (m_NetworkReply->error() != QNetworkReply::NoError) {
-            m_DownloadFile->remove();
             emit failed(tr("Download failed: %1").arg(m_NetworkReply->errorString()));
-            m_NetworkReply->deleteLater();
-            m_NetworkReply = nullptr;
-            m_DownloadFile->deleteLater();
-            m_DownloadFile = nullptr;
             return;
         }
-
-        // Write any remaining data
-        if (m_NetworkReply->bytesAvailable() > 0) {
-            if (m_DownloadFile->open(QIODevice::Append)) {
-                m_DownloadFile->write(m_NetworkReply->readAll());
-                m_DownloadFile->close();
+        const auto tail = m_NetworkReply->readAll();
+        if (m_DownloadFile->write(tail) != tail.size() || !m_DownloadFile->flush() || !m_DownloadFile->size()) {
+            emit failed(tr("Could not save the download."));
+            return;
+        }
+        m_DownloadFile->close();
+        if (!m_Upgrade.sha256.isEmpty()) {
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            QFile file(filePath);
+            if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file) || hash.result().toHex() != m_Upgrade.sha256) {
+                emit failed(tr("Download checksum did not match the release."));
+                return;
             }
+        }
+        if (QThread::currentThread()->isInterruptionRequested()) {
+            emit failed(tr("Cancelled."));
+            return;
         }
 
         // Extract or copy file to destination
@@ -149,7 +147,20 @@ void ToolDownloadWorker::download()
             return;
         }
 
-        QDir().mkpath(extractPath);
+        if (!QDir().mkpath(extractPath)) {
+            emit failed(tr("Cannot create the tool directory."));
+            return;
+        }
+        // Isolate each upgrade until its own executable reports the advertised version.
+        std::unique_ptr<QTemporaryDir> candidate;
+        if (!m_Upgrade.version.isEmpty()) {
+            candidate = std::make_unique<QTemporaryDir>(QDir(extractPath).filePath(m_Upgrade.version + "-XXXXXX"));
+            if (!candidate->isValid()) {
+                emit failed(tr("Cannot prepare the upgrade directory."));
+                return;
+            }
+            extractPath = candidate->path();
+        }
 
         bool extracted = false;
         if (fileName.endsWith(".zip", Qt::CaseInsensitive)) {
@@ -236,6 +247,17 @@ void ToolDownloadWorker::download()
         // Set executable permissions on Unix
         setExecutablePermissions(executablePath);
 
+        if (candidate && !matchesVersion(m_Tool, executablePath, m_Upgrade.version)) {
+            emit failed(tr("Could not verify version %1. The previous tool is still selected.").arg(m_Upgrade.version));
+            return;
+        }
+        if (QThread::currentThread()->isInterruptionRequested()) {
+            emit failed(tr("Cancelled."));
+            return;
+        }
+        if (candidate) {
+            candidate->setAutoRemove(false);
+        }
         // Save path to settings
         QSettings settings;
         switch (m_Tool) {
@@ -267,6 +289,23 @@ void ToolDownloadWorker::download()
         m_NetworkReply->deleteLater();
         m_NetworkReply = nullptr;
     }, Qt::QueuedConnection);
+}
+
+bool ToolDownloadWorker::matchesVersion(ToolType tool, const QString &path, const QString &expected)
+{
+    QString exe = path;
+    QStringList args;
+    if (tool == Apktool || tool == UberApkSigner) {
+        exe = ProcessUtils::javaExe();
+        args << "-jar" << path;
+    }
+    if (exe.isEmpty() || expected.isEmpty()) {
+        return false;
+    }
+    args << (tool == Java ? "-version" : "--version");
+    const auto result = ProcessUtils::runCommand(exe, args, 45);
+    const QRegularExpression pattern("(?<![0-9.])" + QRegularExpression::escape(expected) + "(?![0-9.])");
+    return result.code == 0 && pattern.match(result.output.join('\n')).hasMatch();
 }
 
 QString ToolDownloadWorker::releaseRepository(ToolType tool)
@@ -432,7 +471,7 @@ QString ToolDownloadWorker::findExecutableInExtracted(const QString &extractedPa
     }
     
     // Search recursively
-    QStringList files = dir.entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    QStringList files = dir.entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
     for (const QString &file : files) {
         QString filePath = dir.absoluteFilePath(file);
         QFileInfo info(filePath);
@@ -526,19 +565,38 @@ QString ToolDownloadWorker::findExecutableInSystemLocations()
     return QString();
 }
 
+static bool waitForExtraction(QProcess &process, int timeout)
+{
+    QDeadlineTimer deadline(timeout);
+    if (!process.waitForStarted()) {
+        return false;
+    }
+    while (process.state() != QProcess::NotRunning) {
+        if (deadline.hasExpired() || QThread::currentThread()->isInterruptionRequested()) {
+            process.kill();
+            process.waitForFinished();
+            return false;
+        }
+        process.waitForFinished(100);
+    }
+    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+}
+
 bool ToolDownloadWorker::extractZip(const QString &zipPath, const QString &extractPath)
 {
 #ifdef Q_OS_WIN
     // Try PowerShell first (Windows 7+)
     QProcess process;
     QStringList args;
-    args << "-Command" << QString("Expand-Archive -Path '%1' -DestinationPath '%2' -Force")
-        .arg(zipPath).arg(extractPath);
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("APKSTUDIO_ARCHIVE", zipPath);
+    env.insert("APKSTUDIO_DESTINATION", extractPath);
+    process.setProcessEnvironment(env);
+    args << "-NoProfile" << "-NonInteractive" << "-Command"
+         << "Expand-Archive -LiteralPath $env:APKSTUDIO_ARCHIVE -DestinationPath $env:APKSTUDIO_DESTINATION -Force -ErrorAction Stop";
     process.start("powershell", args);
-    if (process.waitForFinished(120000)) { // 2 minute timeout
-        if (process.exitCode() == 0) {
-            return true;
-        }
+    if (waitForExtraction(process, 120000)) {
+        return true;
     }
     
     // Fallback: Try 7-Zip if available
@@ -547,9 +605,9 @@ bool ToolDownloadWorker::extractZip(const QString &zipPath, const QString &extra
         "C:/Program Files (x86)/7-Zip/7z.exe"
     };
     for (const QString &sevenZip : sevenZipPaths) {
-        if (QFile::exists(sevenZip)) {
+        if (!QThread::currentThread()->isInterruptionRequested() && QFile::exists(sevenZip)) {
             process.start(sevenZip, QStringList() << "x" << zipPath << QString("-o%1").arg(extractPath) << "-y");
-            if (process.waitForFinished(120000) && process.exitCode() == 0) {
+            if (waitForExtraction(process, 120000)) {
                 return true;
             }
         }
@@ -561,10 +619,7 @@ bool ToolDownloadWorker::extractZip(const QString &zipPath, const QString &extra
     QProcess process;
     process.setWorkingDirectory(extractPath);
     process.start("unzip", QStringList() << "-q" << "-o" << zipPath);
-    if (!process.waitForFinished(120000)) { // 2 minute timeout
-        return false;
-    }
-    return process.exitCode() == 0;
+    return waitForExtraction(process, 120000);
 #endif
 }
 
@@ -574,10 +629,7 @@ bool ToolDownloadWorker::extractTarGz(const QString &tarPath, const QString &ext
     QProcess process;
     process.setWorkingDirectory(extractPath);
     process.start("tar", QStringList() << "-xzf" << tarPath);
-    if (!process.waitForFinished(300000)) { // 5 minute timeout for large archives
-        return false;
-    }
-    return process.exitCode() == 0;
+    return waitForExtraction(process, 300000);
 }
 
 bool ToolDownloadWorker::installPkg(const QString &pkgPath, const QString &installPath)
@@ -1050,6 +1102,13 @@ QString ToolDownloadWorker::getLatestGitHubRelease(const QString &repo, const QS
     timeoutTimer.setSingleShot(true);
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     QObject::connect(&timeoutTimer, &QTimer::timeout, reply, &QNetworkReply::abort);
+    QTimer cancellation;
+    QObject::connect(&cancellation, &QTimer::timeout, reply, [reply] {
+        if (QThread::currentThread()->isInterruptionRequested()) {
+            reply->abort();
+        }
+    });
+    cancellation.start(100);
     timeoutTimer.start(30000);
     loop.exec();
     

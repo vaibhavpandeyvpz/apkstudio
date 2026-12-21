@@ -5,7 +5,21 @@
 #include "searchmatch.h"
 
 namespace Smali {
-enum class Lookup { Symbols, Definition, References, Calls, Diagnostics };
+enum class Lookup { Symbols, Definition, References, Calls, Types, Diagnostics };
+
+struct Overview {
+    QString root;
+    QHash<QString, SearchMatch> definitions;
+    QHash<QString, int> counts;
+    QMultiHash<QString, QString> parents;
+    QMultiHash<QString, QString> children;
+    QHash<QString, QString> owners;
+    QHash<QString, QString> openSources;
+};
+
+QFuture<Overview> overview(const QString &root, const QHash<QString, QString> &buffers,
+                           const Overview &previous = {});
+QString declarationName(const QString &line, QString owner);
 
 struct Call {
     QString caller;

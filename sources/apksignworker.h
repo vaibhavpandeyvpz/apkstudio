@@ -8,7 +8,8 @@ class ApkSignWorker : public QObject
     Q_OBJECT
 public:
     explicit ApkSignWorker(const QString &apk, const QString &keystore = QString(), const QString &keystorePassword = QString(), const QString &alias = QString(), const QString &aliasPassword = QString(), const bool zipalign = true, QObject *parent = nullptr);
-    void sign();
+    bool sign();
+    static bool signConfigured(const QString &path);
 private:
     QString m_Apk;
     QString m_Keystore;

@@ -6,12 +6,13 @@
 #include <QFormLayout>
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QLabel>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QSettings>
 
-BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *parent)
+BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *parent, bool deploy)
     : QDialog(parent), m_Major(apktoolMajor)
 {
     setWindowTitle(tr("Build %1").arg(QDir(folder).dirName()));
@@ -42,8 +43,16 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
     if (!m_Debug->isEnabled()) {
         m_Debug->setToolTip(tr("Detect the Apktool version in Settings before using this option."));
     }
+    if (deploy) {
+        setWindowTitle(tr("Build, sign and install"));
+        const auto key = QSettings().value("signing_keystore").toString();
+        auto signing = new QLabel(key.isEmpty() ? tr("Default debug key") : QDir::toNativeSeparators(key), this);
+        signing->setTextFormat(Qt::PlainText);
+        signing->setWordWrap(true);
+        form->addRow(tr("Signing key"), signing);
+    }
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
-    buttons->addButton(tr("Build"), QDialogButtonBox::AcceptRole)->setDefault(true);
+    buttons->addButton(deploy ? tr("Choose device...") : tr("Build"), QDialogButtonBox::AcceptRole)->setDefault(true);
     form->addRow(buttons);
     connect(buttons, &QDialogButtonBox::accepted, this, [this, folder] {
         auto last = QSettings().value("project_build_presets").toMap();

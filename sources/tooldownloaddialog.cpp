@@ -7,8 +7,9 @@
 #include "tooldownloaddialog.h"
 #include "tooldownloadworker.h"
 
-ToolDownloadDialog::ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType> &tools, QWidget *parent)
-    : QDialog(parent), m_Tools(tools), m_CurrentToolIndex(0), m_Success(false), m_Cancelled(false), m_CurrentWorker(nullptr), m_CurrentThread(nullptr)
+ToolDownloadDialog::ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType> &tools, QWidget *parent,
+        const QMap<ToolDownloadWorker::ToolType, ToolDownloadWorker::Release> &releases)
+    : QDialog(parent), m_Releases(releases), m_Tools(tools), m_CurrentToolIndex(0), m_Success(false), m_Cancelled(false), m_CurrentWorker(nullptr), m_CurrentThread(nullptr)
 {
     setWindowTitle(tr("Downloading binaries"));
     setModal(true);
@@ -85,6 +86,7 @@ void ToolDownloadDialog::startNextDownload()
     // Start download in background thread
     m_CurrentThread = new QThread(this);
     m_CurrentWorker = new ToolDownloadWorker(tool, nullptr);
+    m_CurrentWorker->setUpgrade(m_Releases.value(tool));
     m_CurrentWorker->moveToThread(m_CurrentThread);
     
     connect(m_CurrentThread, &QThread::started, m_CurrentWorker, &ToolDownloadWorker::download);
@@ -95,12 +97,19 @@ void ToolDownloadDialog::startNextDownload()
     connect(m_CurrentWorker, &ToolDownloadWorker::failed, m_CurrentThread, &QThread::quit);
     connect(m_CurrentThread, &QThread::finished, m_CurrentWorker, &QObject::deleteLater);
     connect(m_CurrentThread, &QThread::finished, m_CurrentThread, &QObject::deleteLater);
-    connect(m_CurrentThread, &QThread::finished, [this]() {
+    connect(m_CurrentThread, &QThread::finished, this, [this]() {
         m_CurrentWorker = nullptr;
         m_CurrentThread = nullptr;
         m_CancelButton->setEnabled(true);
+        if (m_Cancelled) {
+            QDialog::reject();
+        } else if (m_Advance) {
+            m_Advance = false;
+            startNextDownload();
+        }
     });
     
+    connect(this, &ToolDownloadDialog::cancelRequested, m_CurrentWorker, &ToolDownloadWorker::abort, Qt::QueuedConnection);
     m_CurrentThread->start();
 }
 
@@ -127,10 +136,10 @@ void ToolDownloadDialog::handleFinished(const QString &path)
     m_CurrentToolIndex++;
     
     if (m_CurrentToolIndex < m_Tools.size()) {
-        // Start next download
-        QTimer::singleShot(500, this, &ToolDownloadDialog::startNextDownload);
+        m_Advance = true;
     } else {
         // All downloads complete
+        m_CancelButton->setEnabled(false);
         m_Success = true;
         m_ProgressBar->setValue(100);
         m_StatusLabel->setText(tr("All tools downloaded and installed successfully!"));
@@ -155,85 +164,28 @@ void ToolDownloadDialog::handleFailed(const QString &error)
     m_Success = false;
 }
 
-void ToolDownloadDialog::closeEvent(QCloseEvent *event)
+void ToolDownloadDialog::reject()
 {
-    // If all downloads are complete and successful, allow closing
-    if (m_CurrentToolIndex >= m_Tools.size() && m_Success && !m_Cancelled) {
-        event->accept();
-        return;
-    }
-    
-    // Cancel download if still in progress
-    if (!m_Cancelled && m_CurrentWorker) {
-        handleCancel();
-    }
-    event->accept();
+    handleCancel();
 }
 
 void ToolDownloadDialog::handleCancel()
 {
-    // If all downloads are complete and successful, just close the dialog
-    if (m_CurrentToolIndex >= m_Tools.size() && m_Success && !m_Cancelled) {
-        accept();
+    if (!m_CurrentThread) {
+        if (m_Success) {
+            accept();
+        } else {
+            QDialog::reject();
+        }
         return;
     }
-
-    // Nothing is running (for example after a failure or when the tool list
-    // was empty), so a button labelled Close must close on the first click.
-    if (!m_CurrentWorker || !m_CurrentThread) {
-        reject();
-        return;
+    if (!m_Cancelled) {
+        m_Cancelled = true;
+        m_CancelButton->setEnabled(false);
+        m_StatusLabel->setText(tr("Cancelling..."));
+        m_CurrentThread->requestInterruption();
+        emit cancelRequested();
     }
-    
-    if (m_Cancelled) {
-        reject();
-        return;
-    }
-    
-    m_Cancelled = true;
-    m_Success = false;
-    
-    if (m_CurrentWorker && m_CurrentThread) {
-        // Abort the download first
-        // The worker owns network/file objects in its own thread. Queue the
-        // abort instead of touching those objects from the GUI thread.
-        QMetaObject::invokeMethod(m_CurrentWorker, "abort", Qt::QueuedConnection);
-        
-        // Disconnect signals from worker to prevent callbacks after cancellation
-        disconnect(m_CurrentWorker, &ToolDownloadWorker::progress, this, nullptr);
-        disconnect(m_CurrentWorker, &ToolDownloadWorker::finished, this, nullptr);
-        disconnect(m_CurrentWorker, &ToolDownloadWorker::failed, this, nullptr);
-        disconnect(m_CurrentWorker, &ToolDownloadWorker::finished, m_CurrentThread, nullptr);
-        disconnect(m_CurrentWorker, &ToolDownloadWorker::failed, m_CurrentThread, nullptr);
-        
-        // Disconnect thread signals
-        disconnect(m_CurrentThread, &QThread::started, m_CurrentWorker, nullptr);
-        disconnect(m_CurrentThread, &QThread::finished, m_CurrentWorker, nullptr);
-        disconnect(m_CurrentThread, &QThread::finished, m_CurrentThread, nullptr);
-        disconnect(m_CurrentThread, &QThread::finished, this, nullptr);
-        
-        // Stop current download thread
-        m_CurrentThread->quit();
-        if (!m_CurrentThread->wait(1000)) {
-            // Force termination if thread doesn't respond
-            m_CurrentThread->terminate();
-            m_CurrentThread->wait(500);
-        }
-        
-        // Clean up - use deleteLater to ensure proper cleanup order
-        if (m_CurrentWorker) {
-            m_CurrentWorker->deleteLater();
-            m_CurrentWorker = nullptr;
-        }
-        if (m_CurrentThread) {
-            m_CurrentThread->deleteLater();
-            m_CurrentThread = nullptr;
-        }
-    }
-    
-    m_StatusLabel->setText(tr("Download cancelled."));
-    m_DetailLabel->setText(tr("Some tools may not be installed. Please download them manually from settings."));
-    m_CancelButton->setText(tr("Close"));
 }
 
 QString ToolDownloadDialog::getToolName(ToolDownloadWorker::ToolType tool) const

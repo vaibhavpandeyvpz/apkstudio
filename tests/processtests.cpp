@@ -7,6 +7,7 @@
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include "apkdecompileworker.h"
+#include "apkrecompileworker.h"
 #include "adbinstallworker.h"
 #include "processutils.h"
 
@@ -92,6 +93,60 @@ private slots:
         QCOMPARE(QFileInfo(result.output.value(0)), QFileInfo(shim));
     }
 #endif
+
+    void deployFreshOutput()
+    {
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+#ifdef Q_OS_WIN
+        const auto tool = project.filePath("tool.cmd");
+        writeExecutable(tool, "@echo off\r\nexit /b 0\r\n");
+#else
+        const auto tool = project.filePath("tool");
+        writeExecutable(tool, "#!/bin/sh\nexit 0\n");
+#endif
+        for (const auto key : {"java_exe", "apktool_jar", "uas_jar", "adb_exe"}) {
+            QSettings().setValue(key, tool);
+        }
+        const auto stale = project.filePath("dist/" + QDir(project.path()).dirName() + "-signed.apk");
+        writeExecutable(stale, "old");
+        bool makeOutput = false;
+        QList<QStringList> commands;
+        QObject receiver;
+        connect(ProcessOutput::instance(), &ProcessOutput::commandStarting, &receiver,
+                [&](const QString &, const QStringList &args) {
+            commands << args;
+            if (makeOutput && args.contains("-o")) {
+                writeExecutable(args.last(), "fresh");
+            }
+        });
+        QString output, error;
+        const auto deploy = [&](const QStringList &args) {
+            commands.clear();
+            return ApkRecompileWorker::deploy(project.path(), args, "device-1",
+                [](int, const QString &) {}, output, error);
+        };
+        QVERIFY(!deploy({"--output=other.apk"}));
+        QVERIFY(commands.isEmpty());
+        QVERIFY(!deploy({})); // No output even though the build returned zero.
+        QCOMPARE(commands.size(), 1);
+        QVERIFY(output.isEmpty());
+        makeOutput = true;
+        QSettings().setValue("signing_alias", "missing-keystore");
+        QVERIFY(!deploy({}));
+        QCOMPARE(commands.size(), 1);
+        QVERIFY(output.isEmpty());
+        QSettings().remove("signing_alias");
+        QVERIFY2(deploy({"-f"}), qPrintable(error));
+        QCOMPARE(commands.size(), 3);
+        QVERIFY(commands[0].contains("-f"));
+        QVERIFY(commands[1].contains("--overwrite"));
+        QCOMPARE(commands[1].value(commands[1].indexOf("-a") + 1), commands[0].last());
+        QCOMPARE(commands[2], QStringList({"-s", "device-1", "install", "-r", output}));
+        QVERIFY(output != stale);
+        QCOMPARE(QFileInfo(output).size(), 5);
+        QCOMPARE(QFileInfo(stale).size(), 3);
+    }
 
     void decodeWithOptionalSteps()
     {

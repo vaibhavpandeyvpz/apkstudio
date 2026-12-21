@@ -3,6 +3,7 @@
 #include <QFileInfo>
 #include <QProcess>
 #include "apkdecompileworker.h"
+#include <QThread>
 #include "processutils.h"
 
 ApkDecompileWorker::ApkDecompileWorker(const QString &apk, const QString &folder, const DecompileOptions &options, QObject *parent)
@@ -50,7 +51,7 @@ static QString createSnapshot(const QString &folder)
     return {};
 }
 
-void ApkDecompileWorker::decompile()
+bool ApkDecompileWorker::decompile()
 {
     emit started();
     const QString java = ProcessUtils::javaExe();
@@ -58,7 +59,7 @@ void ApkDecompileWorker::decompile()
     if (java.isEmpty() || apktool.isEmpty() || m_Folder.isEmpty()) {
         emit decompileFailed(m_Apk);
         emit finished();
-        return;
+        return false;
     }
     const bool newFolder = !QFileInfo::exists(m_Folder) && !QFileInfo(m_Folder).isSymLink();
     emit decompileProgress(25, tr("Running apktool..."));
@@ -77,7 +78,7 @@ void ApkDecompileWorker::decompile()
             || !QFileInfo(QDir(m_Folder).filePath("apktool.yml")).isFile()) {
         emit decompileFailed(m_Apk);
         emit finished();
-        return;
+        return false;
     }
     QStringList warnings;
     if (m_Options.java) {
@@ -91,6 +92,10 @@ void ApkDecompileWorker::decompile()
             warnings << tr("JADX reported errors. Java sources may be incomplete. See the console for details.");
         }
     }
+    if (QThread::currentThread()->isInterruptionRequested()) {
+        emit finished();
+        return false;
+    }
     if (m_Options.snapshot) {
         emit decompileProgress(90, tr("Creating Git snapshot..."));
         const QString error = newFolder ? createSnapshot(m_Folder)
@@ -101,4 +106,5 @@ void ApkDecompileWorker::decompile()
     }
     emit decompileFinished(m_Apk, m_Folder, warnings);
     emit finished();
+    return true;
 }

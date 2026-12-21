@@ -18,6 +18,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QProcess>
+#include <QProgressDialog>
 #include <QProcessEnvironment>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -49,6 +50,7 @@
 #include "toolupdates.h"
 #include "versionresolveworker.h"
 #include "mainwindow.h"
+#include "manifest.h"
 #include "settingsdialog.h"
 #include "signingconfigdialog.h"
 #include "sourcecodeedit.h"
@@ -76,7 +78,26 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
     setMenuBar(buildMenuBar());
     setCentralWidget(buildCentralWidget());
     setAcceptDrops(true);
+    m_OverviewDelay.setSingleShot(true);
+    connect(&m_OverviewDelay, &QTimer::timeout, this, &MainWindow::updateSmaliOverview);
+    connect(&m_OverviewJob, &QFutureWatcherBase::finished, this, [this] {
+        if (!m_OverviewJob.isCanceled() && !m_OverviewRoot.isEmpty()) {
+            // Hidden editors will pick up the latest snapshot when activated.
+            // Release old project data before replacing the active snapshot.
+            for (int i = 0; i < m_TabEditors->count(); ++i) {
+                auto edit = qobject_cast<SourceCodeEdit *>(m_TabEditors->widget(i));
+                if (edit && i != m_TabEditors->currentIndex() && edit->filePath().endsWith(".smali", Qt::CaseInsensitive)) {
+                    edit->setOverview({}, false);
+                }
+            }
+            m_Overview = m_OverviewJob.result();
+            m_OverviewDirty = false;
+            m_OverviewRoot.clear();
+            updateSmaliOverview();
+        }
+    });
     m_ToolUpdates = new ToolUpdates(this);
+    connect(m_ToolUpdates, &ToolUpdates::installed, this, &MainWindow::refreshToolVersions);
     auto updateTimer = new QTimer(this);
     const auto check = [this] { m_ToolUpdates->check(m_UpdatedVersions, false); };
     connect(updateTimer, &QTimer::timeout, this, check);
@@ -275,6 +296,8 @@ QMenuBar *MainWindow::buildMenuBar()
     auto navigate = menubar->addMenu(tr("&Navigate"));
     m_ActionQuickOpen = navigate->addAction(Studio::icon("search"), tr("Quick open..."), Qt::CTRL | Qt::Key_P, this, [this] { quickOpen(false); });
     m_ActionCommands = navigate->addAction(Studio::icon("keyboard_command_key"), tr("Command palette..."), Qt::CTRL | Qt::SHIFT | Qt::Key_P, this, [this] { quickOpen(true); });
+    m_ActionLauncher = navigate->addAction(Studio::icon("android"), tr("Go to launcher activity"), this, &MainWindow::showLauncher);
+    m_ActionLauncher->setEnabled(false);
     m_ActionReveal = navigate->addAction(Studio::icon("my_location"), tr("Reveal in project"), this, &MainWindow::revealFile);
     m_ActionReveal->setEnabled(false);
     navigate->addSeparator();
@@ -295,6 +318,14 @@ QMenuBar *MainWindow::buildMenuBar()
     });
     complete->setEnabled(false);
     m_SmaliActions << complete;
+    auto comment = edit->addAction(tr("Toggle line comment"), Qt::CTRL | Qt::Key_Slash, this, [this] {
+        if (auto editor = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget())) {
+            editor->toggleComment();
+        }
+    });
+    comment->setEnabled(false);
+    m_SmaliActions << comment;
+    addNavigation(tr("Type hierarchy..."), Qt::CTRL | Qt::SHIFT | Qt::Key_T, Smali::Lookup::Types, "account_tree");
     addNavigation(tr("Smali diagnostics..."), Qt::CTRL | Qt::SHIFT | Qt::Key_M, Smali::Lookup::Diagnostics, "warning");
     addNavigation(tr("Call hierarchy..."), Qt::CTRL | Qt::ALT | Qt::Key_H, Smali::Lookup::Calls, "account_tree");
     addNavigation(tr("Go to symbol..."), Qt::CTRL | Qt::SHIFT | Qt::Key_O, Smali::Lookup::Symbols, "data_object");
@@ -313,10 +344,20 @@ QMenuBar *MainWindow::buildMenuBar()
     addDock(m_DockFiles, "list_alt", Qt::ALT | Qt::Key_2);
     addDock(m_DockConsole, "terminal", Qt::ALT | Qt::Key_4);
     view->addSeparator();
+    m_ActionCounts = view->addAction(tr("Smali reference counts"));
+    m_ActionCounts->setCheckable(true);
+    m_ActionCounts->setChecked(QSettings().value("smali_counts", true).toBool());
+    connect(m_ActionCounts, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue("smali_counts", on);
+        updateSmaliOverview();
+    });
     view->addAction(m_MainToolBar->toggleViewAction());
     auto project = menubar->addMenu(tr("&Project"));
     m_ActionBuild = project->addAction(Studio::icon("build"), tr("Build"), Qt::CTRL | Qt::Key_B, this, &MainWindow::handleActionBuild);
     m_ActionBuild->setEnabled(false);
+    m_ActionDeploy = project->addAction(Studio::icon("deployed_code"), tr("Build, sign and install..."),
+        Qt::CTRL | Qt::SHIFT | Qt::Key_B, this, [this] { buildProject(true); });
+    m_ActionDeploy->setEnabled(false);
     project->addSeparator();
     m_ActionSign = project->addAction(Studio::icon("signature"), tr("Sign / export"), this, &MainWindow::handleActionSign);
     m_ActionSign->setEnabled(false);
@@ -509,28 +550,30 @@ void MainWindow::openApkFile(const QString &apkPath)
         return;
     }
     
-    auto dialog = new ApkDecompileDialog(QDir::toNativeSeparators(apkPath), this);
-        if (dialog->exec() == QDialog::Accepted) {
-            auto thread = new QThread();
-            auto worker = new ApkDecompileWorker(dialog->apk(), dialog->folder(), dialog->options());
-            worker->moveToThread(thread);
-            connect(worker, &ApkDecompileWorker::decompileFailed, this, &MainWindow::handleDecompileFailed);
-            connect(worker, &ApkDecompileWorker::decompileFinished, this, &MainWindow::handleDecompileFinished);
-            connect(worker, &ApkDecompileWorker::decompileProgress, this, &MainWindow::handleDecompileProgress);
-            connect(thread, &QThread::started, worker, &ApkDecompileWorker::decompile);
-            connect(worker, &ApkDecompileWorker::finished, thread, &QThread::quit);
-            connect(worker, &ApkDecompileWorker::finished, worker, &QObject::deleteLater);
-            connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-            thread->start();
-            m_ProgressDialog = new QProgressDialog(this);
-            m_ProgressDialog->setCancelButton(nullptr);
-            m_ProgressDialog->setLabelText(tr("Running apktool..."));
-            m_ProgressDialog->setRange(0, 100);
-            m_ProgressDialog->setWindowFlags(m_ProgressDialog->windowFlags() & ~Qt::WindowCloseButtonHint);
-            m_ProgressDialog->setWindowTitle(tr("Decompiling"));
-            m_ProgressDialog->exec();
-        }
-        dialog->deleteLater();
+    ApkDecompileDialog dialog(QDir::toNativeSeparators(apkPath), this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const auto apk = dialog.apk();
+    const auto folder = dialog.folder();
+    const auto options = dialog.options();
+    QStringList warnings;
+    const auto result = ToolTask::run(this, tr("Decompiling APK"), [&](const ToolTask::Progress &report) {
+        ApkDecompileWorker worker(apk, folder, options);
+        connect(&worker, &ApkDecompileWorker::decompileProgress, &worker, report);
+        connect(&worker, &ApkDecompileWorker::decompileFinished, &worker,
+                [&](const QString &, const QString &, const QStringList &messages) { warnings = messages; });
+        return worker.decompile();
+    });
+    if (result != ToolTask::Succeeded) {
+        m_StatusMessage->setText(result == ToolTask::Cancelled ? tr("Decompilation cancelled.") : tr("Decompilation failed."));
+        return;
+    }
+    m_StatusMessage->setText(tr("Decompilation finished."));
+    openProject(folder);
+    if (!warnings.isEmpty()) {
+        QMessageBox::warning(this, tr("Project opened with warnings"), warnings.join("\n\n"));
+    }
 }
 
 QString MainWindow::activeProjectFolder() const
@@ -551,6 +594,9 @@ void MainWindow::updateBuildActions()
 {
     const bool enabled = canBuildProject(activeProjectFolder());
     m_ActionBuild->setEnabled(enabled);
+    m_ActionDeploy->setEnabled(enabled);
+    m_ActionLauncher->setEnabled(QFileInfo(QDir(activeProjectFolder()).filePath("AndroidManifest.xml")).isFile()
+                                 && !activeProjectFolder().isEmpty());
     updateWindowTitle();
 }
 
@@ -559,7 +605,64 @@ int MainWindow::apktoolMajor() const
     return ToolUpdates::version(m_UpdatedVersions.value("apktool")).majorVersion();
 }
 
+QString MainWindow::manifestText(const QString &folder)
+{
+    const auto path = QDir(folder).filePath("AndroidManifest.xml");
+    if (auto editor = qobject_cast<SourceCodeEdit *>(findTabWidget(path))) {
+        return editor->toPlainText();
+    }
+    QFile file(path);
+    return file.open(QFile::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+}
+
+void MainWindow::showLauncher()
+{
+    const QString folder = activeProjectFolder();
+    const auto activities = Manifest::launchers(manifestText(folder));
+    if (activities.isEmpty()) {
+        statusBar()->showMessage(tr("No enabled launcher activity found in AndroidManifest.xml."), 6000);
+        return;
+    }
+    QStringList names;
+    for (const auto &entry : activities) {
+        names << (entry.name == entry.target ? entry.name : entry.name + " \u2192 " + entry.target);
+    }
+    int index = 0;
+    if (names.size() > 1) {
+        bool ok = false;
+        const auto choice = QInputDialog::getItem(this, tr("Launcher activities"), tr("Activity"), names, 0, false, &ok);
+        if (!ok) {
+            return;
+        }
+        index = names.indexOf(choice);
+    }
+    const auto &entry = activities.at(index);
+    const auto descriptor = "L" + QString(entry.target).replace('.', '/') + ";";
+    QFutureWatcher<QList<SearchMatch>> search;
+    QProgressDialog wait(tr("Locating %1...").arg(entry.target), tr("Cancel"), 0, 0, this);
+    connect(&search, &QFutureWatcherBase::finished, &wait, &QDialog::accept);
+    search.setFuture(Smali::search(folder, smaliBuffers(), descriptor, Smali::Lookup::Definition));
+    if (wait.exec() != QDialog::Accepted) {
+        search.cancel();
+        return;
+    }
+    const auto matches = search.result();
+    if (matches.isEmpty() || !openMatch(matches.first())) {
+        const auto path = QDir(folder).filePath("AndroidManifest.xml");
+        openFile(path);
+        if (auto editor = qobject_cast<SourceCodeEdit *>(findTabWidget(path))) {
+            editor->gotoLine(entry.line);
+        }
+        statusBar()->showMessage(tr("Launcher %1 has no matching Smali source.").arg(entry.target), 7000);
+    }
+}
+
 void MainWindow::handleActionBuild()
+{
+    buildProject(false);
+}
+
+void MainWindow::buildProject(bool deploy)
 {
     const QString folder = activeProjectFolder();
     if (!canBuildProject(folder)) {
@@ -567,28 +670,62 @@ void MainWindow::handleActionBuild()
         QMessageBox::information(this, tr("Build"), tr("Select a project folder containing apktool.yml."));
         return;
     }
-    BuildDialog options(folder, apktoolMajor(), this);
+    BuildDialog options(folder, apktoolMajor(), this, deploy);
     if (options.exec() != QDialog::Accepted) {
         return;
     }
-    auto thread = new QThread();
-    auto worker = new ApkRecompileWorker(folder, options.arguments());
-    worker->moveToThread(thread);
-    connect(worker, &ApkRecompileWorker::recompileFailed, this, &MainWindow::handleRecompileFailed);
-    connect(worker, &ApkRecompileWorker::recompileFinished, this, &MainWindow::handleRecompileFinished);
-    connect(thread, &QThread::started, worker, &ApkRecompileWorker::recompile);
-    connect(worker, &ApkRecompileWorker::finished, thread, &QThread::quit);
-    connect(worker, &ApkRecompileWorker::finished, worker, &QObject::deleteLater);
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
-    m_ProgressDialog = new QProgressDialog(this);
-    m_ProgressDialog->setCancelButton(nullptr);
-    m_ProgressDialog->setLabelText(tr("Running apktool..."));
-    m_ProgressDialog->setRange(0, 100);
-    m_ProgressDialog->setValue(50);
-    m_ProgressDialog->setWindowFlags(m_ProgressDialog->windowFlags() & ~Qt::WindowCloseButtonHint);
-    m_ProgressDialog->setWindowTitle(tr("Recompiling"));
-    m_ProgressDialog->exec();
+    const auto arguments = options.arguments();
+    QString serial;
+    if (deploy) {
+        if (ProcessUtils::uberApkSignerJar().isEmpty() || ProcessUtils::adbExe().isEmpty()) {
+            QMessageBox::warning(this, tr("Deploy"), tr("Configure the APK signer and ADB in Settings first."));
+            return;
+        }
+        DeviceSelectionDialog device(this);
+        if (device.exec() != QDialog::Accepted || device.selectedDeviceSerial().isEmpty()) {
+            return;
+        }
+        serial = device.selectedDeviceSerial();
+        QList<int> modified;
+        for (int i = 0; i < m_TabEditors->count(); ++i) {
+            if (tabModified(m_TabEditors->widget(i)) && projectForFile(m_TabEditors->tabToolTip(i)) == folder) {
+                modified << i;
+            }
+        }
+        if (!modified.isEmpty()) {
+            if (QMessageBox::question(this, tr("Save project changes"),
+                    tr("Save changes to this project's open files before building and installing?"),
+                    QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Save) != QMessageBox::Save) {
+                return;
+            }
+            for (const auto index : modified) {
+                if (!saveTab(index)) {
+                    return;
+                }
+            }
+        }
+    }
+    QString output, error;
+    const auto result = ToolTask::run(this, deploy ? tr("Build, sign and install") : tr("Building APK"),
+        [&](const ToolTask::Progress &report) {
+            if (deploy) {
+                return ApkRecompileWorker::deploy(folder, arguments, serial, report, output, error);
+            }
+            return ApkRecompileWorker(folder, arguments).recompile();
+        });
+    if (!output.isEmpty() || result == ToolTask::Succeeded) {
+        refreshBuildOutput(folder, output);
+    }
+    if (result == ToolTask::Cancelled) {
+        m_StatusMessage->setText(tr("Operation cancelled."));
+    } else if (result == ToolTask::Failed) {
+        m_StatusMessage->setText(error.isEmpty() ? tr("Build failed.") : error);
+        if (!error.isEmpty()) {
+            QMessageBox::warning(this, tr("Deploy"), error);
+        }
+    } else {
+        m_StatusMessage->setText(deploy ? tr("Installed on %1.").arg(serial) : tr("Build finished."));
+    }
 }
 
 void MainWindow::handleActionClose()
@@ -695,7 +832,52 @@ QString MainWindow::projectForFile(const QString &path) const
     return best;
 }
 
-void MainWindow::navigateSmali(Smali::Lookup lookup)
+QHash<QString, QString> MainWindow::smaliBuffers() const
+{
+    QHash<QString, QString> buffers;
+    for (int i = 0; i < m_TabEditors->count(); ++i) {
+        auto tab = qobject_cast<SourceCodeEdit *>(m_TabEditors->widget(i));
+        if (tab && tab->filePath().endsWith(".smali", Qt::CaseInsensitive)) {
+            buffers.insert(QFileInfo(tab->filePath()).absoluteFilePath(), tab->toPlainText());
+        }
+    }
+    return buffers;
+}
+
+void MainWindow::invalidateOverview(bool edited)
+{
+    m_OverviewJob.cancel();
+    m_OverviewRoot.clear();
+    if (!edited) {
+        m_Overview = {};
+    }
+    m_OverviewDirty = true;
+    m_OverviewDelay.start(650);
+}
+
+void MainWindow::updateSmaliOverview()
+{
+    auto editor = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    if (!editor || !editor->filePath().endsWith(".smali", Qt::CaseInsensitive)) {
+        return;
+    }
+    const auto root = projectForFile(editor->filePath());
+    if (root.isEmpty() || (!m_OverviewDirty && m_Overview.root == root)) {
+        editor->setOverview(root.isEmpty() ? Smali::Overview{} : m_Overview,
+                            !root.isEmpty() && m_ActionCounts->isChecked());
+        return;
+    }
+    if (m_OverviewRoot != root) {
+        m_OverviewJob.cancel();
+        m_OverviewRoot = root;
+        m_OverviewDelay.stop();
+        auto buffers = smaliBuffers();
+        buffers.removeIf([&](auto it) { return projectForFile(it.key()) != root; });
+        m_OverviewJob.setFuture(Smali::overview(root, buffers, m_Overview));
+    }
+}
+
+void MainWindow::navigateSmali(Smali::Lookup lookup, const QString &target)
 {
     auto edit = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
     if (!edit) {
@@ -715,19 +897,33 @@ void MainWindow::navigateSmali(Smali::Lookup lookup)
         auto cursor = edit->textCursor();
         cursor.setPosition(cursor.selectionStart());
         const auto lookupAt = lookup == Smali::Lookup::Calls ? Smali::methodAt : Smali::symbolAt;
-        const QString symbol = lookupAt(edit->toPlainText(), cursor.blockNumber() + 1, cursor.positionInBlock());
+        QString symbol = target.isEmpty() ? lookupAt(edit->toPlainText(), cursor.blockNumber() + 1, cursor.positionInBlock()) : target;
+        if (lookup == Smali::Lookup::Types) {
+            updateSmaliOverview();
+            if (m_OverviewDirty || m_Overview.root != root) {
+                QProgressDialog wait(tr("Reading Smali declarations..."), tr("Cancel"), 0, 0, this);
+                connect(&m_OverviewJob, &QFutureWatcherBase::finished, &wait, &QDialog::accept);
+                if (wait.exec() != QDialog::Accepted || m_OverviewDirty || m_Overview.root != root) {
+                    return;
+                }
+            }
+            symbol = symbol.isEmpty() ? m_Overview.owners.value(edit->filePath()) : symbol.section("->", 0, 0);
+            if (symbol.isEmpty()) {
+                statusBar()->showMessage(tr("No class declaration found."), 5000);
+                return;
+            }
+            TypeHierarchyDialog types(m_Overview, symbol, this);
+            if (types.exec() == QDialog::Accepted && !openMatch(types.selectedMatch())) {
+                statusBar()->showMessage(tr("The file changed. Try again."), 5000);
+            }
+            return;
+        }
         if (symbol.isEmpty()) {
             statusBar()->showMessage(lookup == Smali::Lookup::Calls ? tr("Place the cursor inside a method or on an invocation.")
                 : tr("Place the cursor on a Smali class, method or field name."), 6000);
             return;
         }
-        QHash<QString, QString> buffers;
-        for (int i = 0; i < m_TabEditors->count(); ++i) {
-            auto tab = qobject_cast<SourceCodeEdit *>(m_TabEditors->widget(i));
-            if (tab && tab->filePath().endsWith(".smali", Qt::CaseInsensitive)) {
-                buffers.insert(QFileInfo(tab->filePath()).absoluteFilePath(), tab->toPlainText());
-            }
-        }
+        const auto buffers = smaliBuffers();
         if (lookup == Smali::Lookup::Calls) {
             CallHierarchyDialog calls(root, buffers, symbol, this);
             if (calls.exec() == QDialog::Accepted && !openMatch(calls.selectedMatch())) {
@@ -839,24 +1035,11 @@ void MainWindow::handleActionInstall()
         return;
     }
     
-    auto thread = new QThread();
-    auto worker = new AdbInstallWorker(path, deviceSerial);
-    worker->moveToThread(thread);
-    connect(worker, &AdbInstallWorker::installFailed, this, &MainWindow::handleInstallFailed);
-    connect(worker, &AdbInstallWorker::installFinished, this, &MainWindow::handleInstallFinished);
-    connect(thread, &QThread::started, worker, &AdbInstallWorker::install);
-    connect(worker, &AdbInstallWorker::finished, thread, &QThread::quit);
-    connect(worker, &AdbInstallWorker::finished, worker, &QObject::deleteLater);
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
-    m_ProgressDialog = new QProgressDialog(this);
-    m_ProgressDialog->setCancelButton(nullptr);
-    m_ProgressDialog->setLabelText(tr("Running adb install..."));
-    m_ProgressDialog->setRange(0, 100);
-    m_ProgressDialog->setValue(50);
-    m_ProgressDialog->setWindowFlags(m_ProgressDialog->windowFlags() & ~Qt::WindowCloseButtonHint);
-    m_ProgressDialog->setWindowTitle(tr("Installing..."));
-    m_ProgressDialog->exec();
+    auto result = ToolTask::run(this, tr("Installing APK"), [&](const ToolTask::Progress &) {
+        return AdbInstallWorker(path, deviceSerial).install();
+    });
+    m_StatusMessage->setText(result == ToolTask::Cancelled ? tr("Installation cancelled.")
+        : result == ToolTask::Succeeded ? tr("Installation finished.") : tr("Installation failed."));
 }
 
 void MainWindow::handleActionInstallFramework()
@@ -896,7 +1079,14 @@ void MainWindow::handleActionInstallFramework()
         args << "-t" << tag.trimmed();
     }
     
-    ProcessResult result = ProcessUtils::runCommand(java, args);
+    ProcessResult result;
+    if (ToolTask::run(this, tr("Installing framework"), [&](const ToolTask::Progress &) {
+            result = ProcessUtils::runCommand(java, args);
+            return result.code == 0;
+        }) == ToolTask::Cancelled) {
+        m_StatusMessage->setText(tr("Framework installation cancelled."));
+        return;
+    }
     
     if (result.code == 0) {
         QString message = tr("Framework installed successfully!");
@@ -1032,34 +1222,17 @@ void MainWindow::handleActionSign()
 #ifdef QT_DEBUG
     qDebug() << "User wishes to sign" << path;
 #endif
-    auto dialog = new SigningConfigDialog(this);
-    if (dialog->exec() == QDialog::Accepted) {
-        QSettings settings;
-        auto thread = new QThread();
-        auto worker = new ApkSignWorker(
-                    path,
-                    settings.value("signing_keystore").toString(),
-                    settings.value("signing_keystore_password").toString(),
-                    settings.value("signing_alias").toString(),
-                    settings.value("signing_alias_password").toString(),
-                    settings.value("signing_zipalign", true).toBool());
-        worker->moveToThread(thread);
-        connect(worker, &ApkSignWorker::signFailed, this, &MainWindow::handleSignFailed);
-        connect(worker, &ApkSignWorker::signFinished, this, &MainWindow::handleSignFinished);
-        connect(thread, &QThread::started, worker, &ApkSignWorker::sign);
-        connect(worker, &ApkSignWorker::finished, thread, &QThread::quit);
-        connect(worker, &ApkSignWorker::finished, worker, &QObject::deleteLater);
-        connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-        thread->start();
-        m_ProgressDialog = new QProgressDialog(this);
-        m_ProgressDialog->setCancelButton(nullptr);
-        m_ProgressDialog->setLabelText(tr("Running uber-apk-signer..."));
-        m_ProgressDialog->setRange(0, 100);
-        m_ProgressDialog->setValue(50);
-        m_ProgressDialog->setWindowFlags(m_ProgressDialog->windowFlags() & ~Qt::WindowCloseButtonHint);
-        m_ProgressDialog->setWindowTitle(tr("Signing"));
-        m_ProgressDialog->exec();
+    if ((new SigningConfigDialog(this))->exec() != QDialog::Accepted) {
+        return;
     }
+    auto result = ToolTask::run(this, tr("Signing APK"), [&](const ToolTask::Progress &) {
+        return ApkSignWorker::signConfigured(path);
+    });
+    if (result == ToolTask::Succeeded) {
+        refreshSignedFile(path);
+    }
+    m_StatusMessage->setText(result == ToolTask::Cancelled ? tr("Signing cancelled.")
+        : result == ToolTask::Succeeded ? tr("Signing finished.") : tr("Signing failed. Check the keystore and alias."));
 }
 
 void MainWindow::handleActionUndo()
@@ -1097,6 +1270,10 @@ void MainWindow::appendConsole(const QString &text, QPalette::ColorRole role)
 
 void MainWindow::handleCommandFinished(const ProcessResult &result)
 {
+    if (result.code == ProcessResult::Cancelled) {
+        appendConsole(tr("Operation cancelled."));
+        return;
+    }
     if (result.code != 0) {
         m_DockConsole->show();
     }
@@ -1135,32 +1312,6 @@ void MainWindow::handleCursorPositionChanged()
     } else {
         m_StatusType->clear();
     }
-}
-
-void MainWindow::handleDecompileFailed(const QString &apk)
-{
-    Q_UNUSED(apk)
-    m_ProgressDialog->close();
-    m_ProgressDialog->deleteLater();
-    m_StatusMessage->setText(tr("Decompilation failed."));
-}
-
-void MainWindow::handleDecompileFinished(const QString &apk, const QString &folder, const QStringList &warnings)
-{
-    Q_UNUSED(apk)
-    m_ProgressDialog->close();
-    m_ProgressDialog->deleteLater();
-    m_StatusMessage->setText(tr("Decompilation finished."));
-    openProject(folder);
-    if (!warnings.isEmpty()) {
-        QMessageBox::warning(this, tr("Project opened with warnings"), warnings.join("\n\n"));
-    }
-}
-
-void MainWindow::handleDecompileProgress(const int percent, const QString &message)
-{
-    m_ProgressDialog->setLabelText(message);
-    m_ProgressDialog->setValue(percent);
 }
 
 void MainWindow::handleFilesSelectionChanged(const QItemSelection &selected, const QItemSelection &deselected)
@@ -1242,35 +1393,8 @@ void MainWindow::filterProjectTreeItems(QTreeWidgetItem *item, const QString &fi
     }
 }
 
-void MainWindow::handleInstallFailed(const QString &apk)
+void MainWindow::refreshBuildOutput(const QString &folder, const QString &output)
 {
-    Q_UNUSED(apk)
-    m_ProgressDialog->close();
-    m_ProgressDialog->deleteLater();
-    m_StatusMessage->setText(tr("Installation failed."));
-}
-
-void MainWindow::handleInstallFinished(const QString &apk)
-{
-    Q_UNUSED(apk)
-    m_ProgressDialog->close();
-    m_ProgressDialog->deleteLater();
-    m_StatusMessage->setText(tr("Installation finished."));
-}
-
-void MainWindow::handleRecompileFailed(const QString &folder)
-{
-    Q_UNUSED(folder)
-    m_ProgressDialog->close();
-    m_ProgressDialog->deleteLater();
-    m_StatusMessage->setText(tr("Recompilation failed."));
-}
-
-void MainWindow::handleRecompileFinished(const QString &folder)
-{
-    m_ProgressDialog->close();
-    m_ProgressDialog->deleteLater();
-    m_StatusMessage->setText(tr("Recompilation finished."));
     QTreeWidgetItem *focus = nullptr;
     for (int i = 0; i < m_ProjectsTree->topLevelItemCount(); ++i) {
         auto root = m_ProjectsTree->topLevelItem(i);
@@ -1286,7 +1410,8 @@ void MainWindow::handleRecompileFinished(const QString &folder)
             }
             for (int k = 0; k < dist->childCount(); ++k) {
                 auto child = dist->child(k);
-                if (child->data(0, Qt::UserRole + 1).toInt() == File
+                if ((output.isEmpty() || child->data(0, Qt::UserRole + 2).toString() == output)
+                        && child->data(0, Qt::UserRole + 1).toInt() == File
                         && child->text(0).endsWith(".apk", Qt::CaseInsensitive)) {
                     focus = child;
                     break;
@@ -1308,19 +1433,8 @@ void MainWindow::handleRecompileFinished(const QString &folder)
     }
 }
 
-void MainWindow::handleSignFailed(const QString &apk)
+void MainWindow::refreshSignedFile(const QString &apk)
 {
-    Q_UNUSED(apk)
-    m_ProgressDialog->close();
-    m_ProgressDialog->deleteLater();
-    m_StatusMessage->setText(tr("Signing failed."));
-}
-
-void MainWindow::handleSignFinished(const QString &apk)
-{
-    m_ProgressDialog->close();
-    m_ProgressDialog->deleteLater();
-    m_StatusMessage->setText(tr("Signing finished."));
     // The signer overwrites the input. Reload its directory and reselect
     // that exact APK, even if the selection changed while signing.
     for (QTreeWidgetItemIterator it(m_ProjectsTree); *it; ++it) {
@@ -1373,6 +1487,7 @@ void MainWindow::handleTabChanged(const int index)
     updateFileLocation(path);
     updateWindowTitle();
     const bool smali = edit && path.endsWith(".smali", Qt::CaseInsensitive);
+    updateSmaliOverview();
     for (auto action : m_SmaliActions) {
         action->setEnabled(smali);
     }
@@ -1460,6 +1575,9 @@ void MainWindow::removeTab(int index)
         });
         m_ActionBack->setEnabled(!m_JumpHistory.isEmpty());
     }
+    if (path.endsWith(".smali", Qt::CaseInsensitive) && (tabModified(widget) || m_OverviewDirty)) {
+        invalidateOverview();
+    }
     m_TabEditors->removeTab(index);
     widget->deleteLater();
     updateSaveAll();
@@ -1521,6 +1639,8 @@ void MainWindow::handleTreeContextMenu(const QPoint &point)
         m_ProjectsTree->setCurrentItem(item);
         updateBuildActions();
         menu.addAction(m_ActionBuild);
+        menu.addAction(m_ActionDeploy);
+        menu.addAction(m_ActionLauncher);
         if (!selectedApk().isEmpty()) {
             menu.addSeparator();
             menu.addAction(m_ActionInstall);
@@ -1531,6 +1651,7 @@ void MainWindow::handleTreeContextMenu(const QPoint &point)
             auto refresh = menu.addAction(Studio::icon("refresh"), tr("Refresh"));
             connect(refresh, &QAction::triggered, [=] {
                 reloadChildren(item);
+                invalidateOverview();
                 updateBuildActions();
             });
         }
@@ -1602,7 +1723,19 @@ void MainWindow::openFile(const QString &path)
         tryOpen(new ImageViewerWidget(this));
     } else if (SourceCodeEdit::isTextFile(path)) {
         auto editor = new SourceCodeEdit(this);
-        if (path.endsWith(".smali", Qt::CaseInsensitive)) {
+        tryOpen(editor);
+        if (widget && path.endsWith(".smali", Qt::CaseInsensitive)) {
+            if (!m_Overview.root.isEmpty() && m_Overview.root == projectForFile(path)) {
+                m_Overview.openSources.insert(info.absoluteFilePath(), editor->toPlainText());
+            }
+            connect(editor, &SourceCodeEdit::referencesRequested, this, [this](const QString &symbol) {
+                navigateSmali(Smali::Lookup::References, symbol);
+            });
+            connect(editor->document(), &QTextDocument::contentsChange, this, [this](int, int removed, int added) {
+                if (removed || added) {
+                    invalidateOverview(true);
+                }
+            });
             editor->setContextMenuPolicy(Qt::CustomContextMenu);
             connect(editor, &QWidget::customContextMenuRequested, this, [this, editor](const QPoint &point) {
                 const auto selected = editor->textCursor();
@@ -1619,7 +1752,6 @@ void MainWindow::openFile(const QString &path)
                 delete menu;
             });
         }
-        tryOpen(editor);
     } else {
         tryOpen(new HexEdit(this));
     }
@@ -1717,7 +1849,14 @@ void MainWindow::openProject(const QString &path, const bool last)
         item->setToolTip(0, QDir::toNativeSeparators(folder));
         m_ProjectsTree->insertTopLevelItem(0, item);
     }
+    const auto launchers = Manifest::launchers(manifestText(folder));
+    QStringList details{QDir::toNativeSeparators(folder)};
+    for (const auto &launcher : launchers) {
+        details << tr("Launcher: %1").arg(launcher.target);
+    }
+    item->setToolTip(0, details.join('\n'));
     reloadChildren(item);
+    invalidateOverview();
     m_ActionFindInFiles->setEnabled(true);
     m_ProjectsTree->expandItem(item);
     m_ProjectsTree->setCurrentItem(item);
@@ -1966,4 +2105,5 @@ QWidget* MainWindow::findTabWidget(const QString& path)
 
 MainWindow::~MainWindow()
 {
+    m_OverviewJob.cancel();
 }
