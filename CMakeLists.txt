@@ -60,13 +60,9 @@ endif()
 
 # Add QHexView subdirectory
 add_subdirectory(QHexView)
-set_target_properties(QHexView PROPERTIES
-    QHEXVIEW_ENABLE_DIALOGS ON
-)
 
 # Application sources
 set(SOURCES
-    sources/main.cpp
     sources/adbinstallworker.cpp
     sources/apkdecompiledialog.cpp
     sources/apkdecompileworker.cpp
@@ -117,6 +113,7 @@ set(HEADERS
     sources/keystoregenerateworker.h
     sources/mainwindow.h
     sources/processutils.h
+    sources/searchpattern.h
     sources/settingsdialog.h
     sources/signingconfigdialog.h
     sources/signingconfigwidget.h
@@ -132,23 +129,28 @@ set(RESOURCES
     resources/all.qrc
 )
 
+# Share the application code between the desktop executable and UI tests.
+add_library(ApkStudioCore STATIC ${SOURCES} ${HEADERS})
+
 # Create executable
 if(WIN32)
-    add_executable(${PROJECT_NAME} WIN32 ${SOURCES} ${HEADERS} ${RESOURCES})
+    add_executable(${PROJECT_NAME} WIN32 sources/main.cpp ${RESOURCES})
 elseif(APPLE)
-    add_executable(${PROJECT_NAME} MACOSX_BUNDLE ${SOURCES} ${HEADERS} ${RESOURCES})
+    add_executable(${PROJECT_NAME} MACOSX_BUNDLE sources/main.cpp ${RESOURCES})
 else()
-    add_executable(${PROJECT_NAME} ${SOURCES} ${HEADERS} ${RESOURCES})
+    add_executable(${PROJECT_NAME} sources/main.cpp ${RESOURCES})
 endif()
 
+target_link_libraries(${PROJECT_NAME} PRIVATE ApkStudioCore)
+
 # Include directories
-target_include_directories(${PROJECT_NAME} PRIVATE
+target_include_directories(ApkStudioCore PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/sources
 )
 
 # Link libraries
-target_link_libraries(${PROJECT_NAME} PRIVATE
+target_link_libraries(ApkStudioCore PUBLIC
     Qt6::Core
     Qt6::Gui
     Qt6::Network
@@ -158,7 +160,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 
 
 # Compile definitions
-target_compile_definitions(${PROJECT_NAME} PRIVATE
+target_compile_definitions(ApkStudioCore PRIVATE
     QT_VERSION_QT6
     GIT_BRANCH="${GIT_BRANCH}"
     GIT_COMMIT_FULL="${GIT_COMMIT_FULL}"
@@ -287,13 +289,13 @@ option(BUILD_TESTING "Build APK Studio regression tests" OFF)
 if(BUILD_TESTING)
     enable_testing()
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    add_executable(ProcessTests
-        tests/processtests.cpp
-        sources/adbinstallworker.cpp
-        sources/processutils.cpp
-    )
-    target_include_directories(ProcessTests PRIVATE sources)
-    target_link_libraries(ProcessTests PRIVATE Qt6::Core Qt6::Test)
+    add_executable(ProcessTests tests/processtests.cpp)
+    target_link_libraries(ProcessTests PRIVATE ApkStudioCore Qt6::Test)
     add_test(NAME ProcessTests COMMAND ProcessTests)
+
+    add_executable(EditorTests tests/editortests.cpp ${RESOURCES})
+    target_link_libraries(EditorTests PRIVATE ApkStudioCore Qt6::Test)
+    add_test(NAME EditorTests COMMAND EditorTests)
+    set_tests_properties(EditorTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 endif()
 

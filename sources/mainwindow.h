@@ -58,7 +58,7 @@ private:
     QAction *m_ActionViewProject;
     QAction *m_ActionViewFiles;
     QAction *m_ActionViewConsole;
-    QAction *m_ActionViewToolBar;
+    QAction *m_ActionViewToolBar = nullptr;
     QStackedWidget *m_CentralStack;
     QDockWidget *m_DockProject;
     QDockWidget *m_DockFiles;
@@ -89,7 +89,12 @@ private:
     QDockWidget *buildProjectsDock();
     QStatusBar *buildStatusBar(const QMap<QString, QString> &versions);
     int findTabIndex(const QString& path);
-    QStringList getProjectRoots();
+    QString selectedApk() const;
+    void showSettings(int page);
+    static bool tabModified(QWidget *widget);
+    bool confirmClose(int index);
+    void removeTab(int index);
+    void updateSaveAll();
     QString activeProjectFolder() const;
     void updateBuildActions();
     void refreshToolVersions();

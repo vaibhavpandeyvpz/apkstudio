@@ -26,10 +26,16 @@ QString ImageViewerWidget::filePath()
     return m_FilePath;
 }
 
-void ImageViewerWidget::open(const QString &path)
+bool ImageViewerWidget::open(const QString &path)
 {
+    const QPixmap image(path);
+    if (image.isNull()) {
+        return false;
+    }
     m_FilePath = path;
-    m_Image->setPixmap(QPixmap(path));
+    m_Image->setPixmap(image);
+    zoomReset();
+    return true;
 }
 
 void ImageViewerWidget::keyPressEvent(QKeyEvent *event)
@@ -63,11 +69,12 @@ void ImageViewerWidget::zoomInOut(const double f)
 
 void ImageViewerWidget::zoomOut()
 {
-    zoomInOut(0.75);
+    zoomInOut(1.0 / 1.25);
 }
 
 void ImageViewerWidget::zoomReset()
 {
+    m_Scale = 1.0;
     m_Image->adjustSize();
     zoomInOut(1.0);
     QScrollBar *hbar = horizontalScrollBar();

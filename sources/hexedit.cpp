@@ -1,6 +1,5 @@
-#include <QFile>
+#include <QSaveFile>
 #include <QVBoxLayout>
-#include <QHexView/model/buffer/qmemorybuffer.h>
 #include "hexedit.h"
 
 HexEdit::HexEdit(QWidget *parent)
@@ -17,20 +16,30 @@ QString HexEdit::filePath()
     return m_FilePath;
 }
 
-void HexEdit::open(const QString &path)
+bool HexEdit::isModified() const
+{
+    return m_HexView->isModified();
+}
+
+bool HexEdit::open(const QString &path)
 {
     auto document = QHexDocument::fromFile(path);
+    if (!document) {
+        return false;
+    }
     m_HexView->setDocument(document);
     m_FilePath = path;
+    return true;
 }
 
 bool HexEdit::save()
 {
-    QFile file(m_FilePath);
-    if (file.open(QFile::WriteOnly)) {
-        m_HexView->hexDocument()->saveTo(&file);
-        file.close();
-        return true;
+    QSaveFile file(m_FilePath);
+    auto document = m_HexView->hexDocument();
+    if (!file.open(QIODevice::WriteOnly) || !document->saveTo(&file)
+            || file.pos() != document->length() || !file.commit()) {
+        return false;
     }
-    return false;
+    document->clearModified();
+    return true;
 }

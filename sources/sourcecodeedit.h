@@ -17,7 +17,8 @@ public:
     QTextBlock firstVisibleBlockProxy();
     void gotoLine(const int no);
     void moveCursor(const bool end);
-    void open(const QString &path);
+    static bool isTextFile(const QString &path);
+    bool open(const QString &path);
     bool save();
 protected:
     void keyPressEvent(QKeyEvent *event);
@@ -26,10 +27,10 @@ protected:
     void wheelEvent(QWheelEvent *event);
 private:
     QString m_FilePath;
+    bool m_Crlf = false;
+    bool m_Utf8Bom = false;
     SourceCodeSidebarWidget *m_Sidebar;
-    int indentSize(const QString &text);
     bool indentText(const bool forward);
-    QString indentText(QString text, int count) const;
     void moveSelection(const bool up);
     void transformText(const bool upper);
 private slots:
@@ -46,11 +47,7 @@ public:
     explicit SourceCodeSidebarWidget(SourceCodeEdit *edit);
     QSize sizeHint() const;
 protected:
-    void leaveEvent(QEvent *event);
-    void mouseEvent(QMouseEvent *event);
-    void mouseMoveEvent(QMouseEvent *event);
-    void mousePressEvent(QMouseEvent *event);
-    void mouseReleaseEvent(QMouseEvent *event);
+    void mousePressEvent(QMouseEvent *event) override;
     void paintEvent(QPaintEvent *event);
     void wheelEvent(QWheelEvent *event);
 private:

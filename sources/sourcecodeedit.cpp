@@ -1,19 +1,15 @@
 #include <QApplication>
+#include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QPainter>
 #include <QScrollBar>
 #include <QSettings>
-#include <QShortcut>
 #include <QTextBlock>
-#include <QTextStream>
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-#include <QStringConverter>
-#endif
 #include "sourcecodeedit.h"
 #include "themedsyntaxhighlighter.h"
 
 #define TAB_STOP_WIDTH 4
-#define TABS_TO_SPACES true
 
 SourceCodeEdit::SourceCodeEdit(QWidget *parent)
     : QPlainTextEdit(parent)
@@ -46,18 +42,6 @@ SourceCodeEdit::SourceCodeEdit(QWidget *parent)
     connect(this, &QPlainTextEdit::blockCountChanged, this, &SourceCodeEdit::handleBlockCountChanged);
     connect(this, &QPlainTextEdit::textChanged, this, &SourceCodeEdit::handleTextChanged);
     connect(this, &QPlainTextEdit::updateRequest, this, &SourceCodeEdit::handleUpdateRequest);
-    connect(new QShortcut(Qt::CTRL | Qt::Key_U, this), &QShortcut::activated, [=] {
-        transformText(true);
-    });
-    connect(new QShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_U, this), &QShortcut::activated, [=] {
-        transformText(false);
-    });
-    connect(new QShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_Up, this), &QShortcut::activated, [=] {
-        moveSelection(true);
-    });
-    connect(new QShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_Down, this), &QShortcut::activated, [=] {
-        moveSelection(false);
-    });
 }
 
 QRectF SourceCodeEdit::blockBoundingGeometryProxy(const QTextBlock &block)
@@ -87,8 +71,11 @@ QTextBlock SourceCodeEdit::firstVisibleBlockProxy()
 
 void SourceCodeEdit::gotoLine(const int no)
 {
-    QTextCursor cursor(document()->findBlockByLineNumber(no - 1));
-    setTextCursor(cursor);
+    const QTextBlock block = document()->findBlockByNumber(no - 1);
+    if (block.isValid()) {
+        setTextCursor(QTextCursor(block));
+        centerCursor();
+    }
 }
 
 void SourceCodeEdit::handleBlockCountChanged(const int count)
@@ -130,128 +117,92 @@ void SourceCodeEdit::handleTextChanged()
     handleBlockCountChanged(0);
 }
 
-int SourceCodeEdit::indentSize(const QString &text)
-{
-    int count = 0;
-    int i = 0;
-    int length = text.length();
-    if (length == 0) {
-        return 0;
-    }
-    QChar current = text.at(i);
-    while ((i < length) && ((current == ' ') || (current == QChar('\t')))) {
-        if (current == QChar('\t')) {
-            count++;
-            i++;
-        } else if (current == ' ') {
-            int j = 0;
-            while ((i + j < length) && (text.at(i + j) == ' ')) {
-                j++;
-            }
-            i += j;
-            count += j / TAB_STOP_WIDTH;
-        }
-        if (i < length) {
-            current = text.at(i);
-        }
-    }
-    return count;
-}
-
 bool SourceCodeEdit::indentText(const bool forward)
 {
-    QTextCursor cursor = textCursor();
-    QTextCursor clone = cursor;
-    if (!cursor.hasSelection()) {
+    const auto selection = textCursor();
+    const bool selected = selection.hasSelection();
+    if (!selected && forward) {
         return false;
     }
-    int start = cursor.selectionStart();
-    cursor.setPosition(cursor.selectionStart());
-    clone.setPosition(clone.selectionEnd());
-    int stop = clone.blockNumber();
+    const int first = document()->findBlock(selection.selectionStart()).blockNumber();
+    const int end = selected ? selection.selectionEnd() - 1 : selection.position();
+    const int last = document()->findBlock(end).blockNumber();
+    QTextCursor cursor(document());
     cursor.beginEditBlock();
-    do {
-        int position = cursor.position();
-        QString text = cursor.block().text();
-        int count = indentSize(text);
+    for (int i = first; i <= last; ++i) {
+        const auto block = document()->findBlockByNumber(i);
+        cursor.setPosition(block.position());
         if (forward) {
-            count++;
-        } else if (count > 0) {
-            count--;
-        }
-        cursor.select(QTextCursor::LineUnderCursor);
-        if (forward) {
-            cursor.insertText(TABS_TO_SPACES ? QString(TAB_STOP_WIDTH, ' ') + text : QChar('\t') + text);
+            cursor.insertText(QString(TAB_STOP_WIDTH, ' '));
         } else {
-            cursor.insertText(indentText(text, count));
-        }
-        cursor.setPosition(position);
-        if (!cursor.movePosition(QTextCursor::NextBlock)) {
-            break;
+            const QString text = block.text();
+            const bool tab = text.startsWith('\t');
+            int count = tab ? 1 : 0;
+            while (!tab && count < TAB_STOP_WIDTH && count < text.size() && text.at(count) == ' ') {
+                ++count;
+            }
+            cursor.setPosition(block.position() + count, QTextCursor::KeepAnchor);
+            cursor.removeSelectedText();
         }
     }
-    while(cursor.blockNumber() <= stop);
-    cursor.setPosition(start, QTextCursor::MoveAnchor);
-    cursor.movePosition(QTextCursor::StartOfBlock, QTextCursor::MoveAnchor);
-    while (cursor.block().blockNumber() < stop) {
-        cursor.movePosition(QTextCursor::NextBlock, QTextCursor::KeepAnchor);
-    }
-    cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
     cursor.endEditBlock();
-    setTextCursor(cursor);
+    if (selected) {
+        cursor.setPosition(document()->findBlockByNumber(first).position());
+        cursor.setPosition(document()->findBlockByNumber(last).position(), QTextCursor::KeepAnchor);
+        cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+        setTextCursor(cursor);
+    }
     return true;
-}
-
-QString SourceCodeEdit::indentText(QString text, int count) const
-{
-    if (text.isEmpty()) {
-        return text;
-    }
-    while ((text.at(0) == ' ') || (text.at(0) == '\t')) {
-        text.remove(0, 1);
-        if (text.isEmpty()) {
-            break;
-        }
-    }
-    while (count != 0) {
-        text = text.insert(0, TABS_TO_SPACES ? QString(TAB_STOP_WIDTH, ' ') : QChar('\t'));
-        count--;
-    }
-    return text;
 }
 
 void SourceCodeEdit::keyPressEvent(QKeyEvent *event)
 {
+    if (isReadOnly()) {
+        QPlainTextEdit::keyPressEvent(event);
+        return;
+    }
+    const auto modifiers = event->modifiers();
+    const int key = event->key();
+    if (key == Qt::Key_U && (modifiers == Qt::ControlModifier
+            || modifiers == (Qt::ControlModifier | Qt::ShiftModifier))) {
+        transformText(modifiers == Qt::ControlModifier);
+        return;
+    }
+    if ((key == Qt::Key_Up || key == Qt::Key_Down)
+            && modifiers == (Qt::ControlModifier | Qt::ShiftModifier)) {
+        moveSelection(key == Qt::Key_Up);
+        return;
+    }
     QTextCursor cursor = textCursor();
-    switch (event->key()) {
+    switch (key) {
     case Qt::Key_Backtab:
     case Qt::Key_Tab: {
-        bool forward = !QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier);
+        const bool forward = key == Qt::Key_Tab && !modifiers.testFlag(Qt::ShiftModifier);
         if (indentText(forward)) {
             event->accept();
             return;
         } else if (forward) {
-            QString text = TABS_TO_SPACES ? QString(TAB_STOP_WIDTH, ' ') : QChar('\t');
-            QTextCursor cursor = textCursor();
-            cursor.insertText(text);
+            cursor.insertText(QString(TAB_STOP_WIDTH, ' '));
             setTextCursor(cursor);
             event->accept();
             return;
         }
         break;
     }
-    case Qt::Key_Enter:
-    case Qt::Key_Return:
-        break;
     case Qt::Key_Down:
     case Qt::Key_Up:
-        if (QApplication::keyboardModifiers().testFlag(Qt::ControlModifier))  {
-            if (event->key() == Qt::Key_Down) {
-                verticalScrollBar()->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+    case Qt::Key_PageDown:
+    case Qt::Key_PageUp:
+        if (modifiers == Qt::ControlModifier) {
+            if (key == Qt::Key_PageUp || key == Qt::Key_PageDown) {
+                verticalScrollBar()->triggerAction(key == Qt::Key_PageDown
+                    ? QAbstractSlider::SliderPageStepAdd : QAbstractSlider::SliderPageStepSub);
             } else {
-                verticalScrollBar()->triggerAction(QAbstractSlider::SliderSingleStepSub);
+                verticalScrollBar()->triggerAction(key == Qt::Key_Down
+                    ? QAbstractSlider::SliderSingleStepAdd : QAbstractSlider::SliderSingleStepSub);
             }
             event->accept();
+            return;
         }
         break;
     case Qt::Key_Escape:
@@ -259,24 +210,15 @@ void SourceCodeEdit::keyPressEvent(QKeyEvent *event)
             cursor.clearSelection();
             setTextCursor(cursor);
             event->accept();
+            return;
         }
         break;
     case Qt::Key_Home:
     case Qt::Key_End:
-        if (!QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)) {
-            moveCursor(event->key() != Qt::Key_Home);
+        if (!event->modifiers().testFlag(Qt::ControlModifier)) {
+            moveCursor(event->key() == Qt::Key_End);
             event->accept();
-        }
-        return;
-    case Qt::Key_PageDown:
-    case Qt::Key_PageUp:
-        if (QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)) {
-            if (event->key() == Qt::Key_Down) {
-                verticalScrollBar()->triggerAction(QAbstractSlider::SliderPageStepAdd);
-            } else {
-                verticalScrollBar()->triggerAction(QAbstractSlider::SliderPageStepSub);
-            }
-            event->accept();
+            return;
         }
         break;
     default:
@@ -288,104 +230,88 @@ void SourceCodeEdit::keyPressEvent(QKeyEvent *event)
 void SourceCodeEdit::moveCursor(const bool end)
 {
     QTextCursor cursor = textCursor();
-    int length = cursor.block().text().length();
-    if (length != 0) {
-        int original  = cursor.position();
-        QTextCursor::MoveMode mode = QTextCursor::MoveAnchor;
-        if (QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier)) {
-            mode = QTextCursor::KeepAnchor;
+    const QString line = cursor.block().text();
+    const int edge = end ? line.size() : 0;
+    int target = edge;
+    if (end) {
+        while (target > 0 && line.at(target - 1).isSpace()) {
+            --target;
         }
-        cursor.movePosition(QTextCursor::StartOfLine, mode);
-        int start = cursor.position();
-        int i;
-        if (end) {
-            cursor.movePosition(QTextCursor::EndOfLine, mode);
-            i = length;
-            while (cursor.block().text()[i - 1].isSpace()) {
-                i--;
-                if (i == 1) {
-                    i = length;
-                    break;
-                }
-            }
-        } else {
-            i = 0;
-            while (cursor.block().text()[i].isSpace()) {
-                i++;
-                if (i == length) {
-                    i = 0;
-                    break;
-                }
-            }
+    } else {
+        while (target < line.size() && line.at(target).isSpace()) {
+            ++target;
         }
-        if ((original == start) || ((start + i) != original)) {
-            cursor.setPosition(start + i, mode);
-        }
-        setTextCursor(cursor);
     }
+    if (target == cursor.positionInBlock() || target == (end ? 0 : line.size())) {
+        target = edge;
+    }
+    const auto mode = QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier)
+        ? QTextCursor::KeepAnchor : QTextCursor::MoveAnchor;
+    cursor.setPosition(cursor.block().position() + target, mode);
+    setTextCursor(cursor);
 }
 
 void SourceCodeEdit::moveSelection(const bool up)
 {
-    QTextCursor original = textCursor();
-    QTextCursor moved = original;
-    moved.setVisualNavigation(false);
-    moved.beginEditBlock();
-    bool selected = original.hasSelection();
+    auto cursor = textCursor();
+    const bool selected = cursor.hasSelection();
+    const int column = cursor.positionInBlock();
+    const auto first = document()->findBlock(cursor.selectionStart());
+    const auto last = document()->findBlock(selected ? cursor.selectionEnd() - 1 : cursor.position());
+    const auto adjacent = up ? first.previous() : last.next();
+    if (!adjacent.isValid()) {
+        return;
+    }
+
+    cursor.setPosition(first.position());
+    cursor.setPosition(last.position() + last.length() - 1, QTextCursor::KeepAnchor);
+    const QString lines = cursor.selectedText();
+    const QString neighbor = adjacent.text();
+    const int start = up ? adjacent.position() : first.position();
+    const int end = up ? cursor.selectionEnd() : adjacent.position() + adjacent.length() - 1;
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    cursor.insertText(up ? lines + '\n' + neighbor : neighbor + '\n' + lines);
+    const int moved = up ? start : start + neighbor.length() + 1;
     if (selected) {
-        moved.setPosition(original.selectionStart());
-        moved.movePosition(QTextCursor::StartOfBlock);
-        moved.setPosition(original.selectionEnd(), QTextCursor::KeepAnchor);
-        moved.movePosition(moved.atBlockStart() ? QTextCursor::Left : QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+        cursor.setPosition(moved);
+        cursor.setPosition(moved + lines.size(), QTextCursor::KeepAnchor);
     } else {
-        moved.movePosition(QTextCursor::StartOfBlock);
-        moved.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+        cursor.setPosition(moved + column);
     }
-    QString text = moved.selectedText();
-    moved.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
-    moved.removeSelectedText();
-    if (up) {
-        moved.movePosition(QTextCursor::PreviousBlock);
-        moved.insertBlock();
-        moved.movePosition(QTextCursor::Left);
-    } else {
-        moved.movePosition(QTextCursor::EndOfBlock);
-        if (moved.atBlockStart()) {
-            moved.movePosition(QTextCursor::NextBlock);
-            moved.insertBlock();
-            moved.movePosition(QTextCursor::Left);
-        } else {
-            moved.insertBlock();
-        }
-    }
-    int start = moved.position();
-    moved.clearSelection();
-    moved.insertText(text);
-    int end = moved.position();
-    if (selected) {
-        moved.setPosition(start);
-        moved.setPosition(end, QTextCursor::KeepAnchor);
-    }
-    moved.endEditBlock();
-    setTextCursor(moved);
+    setTextCursor(cursor);
 }
 
-void SourceCodeEdit::open(const QString &path)
+bool SourceCodeEdit::isTextFile(const QString &path)
+{
+    static const QStringList extensions{
+        "java", "html", "properties", "smali", "txt", "xml", "yaml", "yml", "cpp",
+        "h", "c", "hpp", "cc", "cxx", "js", "ts", "json", "css", "md", "sh",
+        "bat", "cmake", "py", "gradle", "kt", "pro", "pri", "qrc", "ui", "qml"
+    };
+    return extensions.contains(QFileInfo(path).suffix().toLower());
+}
+
+bool SourceCodeEdit::open(const QString &path)
 {
     QFile file(path);
-    if (file.open(QFile::ReadOnly | QFile::Text)) {
-        auto content = QString::fromUtf8(file.readAll());
-        setPlainText(content);
-        QFileInfo info(path);
-        QString extension = info.suffix().toLower();
-        QSettings settings;
-        const bool dark = settings.value("dark_theme", false).toBool();
-        new ThemedSyntaxHighlighter(
-                    ThemedSyntaxHighlighter::theme(dark ? "dark" : "light"),
-                    ThemedSyntaxHighlighter::definitions(extension),
-                    document());
+    if (!file.open(QFile::ReadOnly)) {
+        return false;
     }
+    const QByteArray bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        return false;
+    }
+    m_Crlf = bytes.contains("\r\n");
+    m_Utf8Bom = bytes.startsWith("\xef\xbb\xbf");
+    setPlainText(QString::fromUtf8(bytes));
+    const bool dark = QSettings().value("dark_theme", false).toBool();
+    new ThemedSyntaxHighlighter(
+        ThemedSyntaxHighlighter::theme(dark ? "dark" : "light"),
+        ThemedSyntaxHighlighter::definitions(QFileInfo(path).suffix().toLower()),
+        document());
     m_FilePath = path;
+    return true;
 }
 
 void SourceCodeEdit::paintEvent(QPaintEvent *event)
@@ -413,21 +339,24 @@ void SourceCodeEdit::resizeEvent(QResizeEvent *event)
 
 bool SourceCodeEdit::save()
 {
-    QFile file(m_FilePath);
-    if (file.open(QFile::WriteOnly | QFile::Text)) {
-        QTextStream out(&file);
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-        out.setCodec("UTF-8");
-#else
-        out.setEncoding(QStringConverter::Utf8);
-#endif
-        out.setGenerateByteOrderMark(false);
-        out << toPlainText();
-        out.flush();
-        file.close();
-        return true;
+    QSaveFile file(m_FilePath);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return false;
     }
-    return false;
+    QString text = document()->toRawText();
+    text.replace(QChar::ParagraphSeparator, '\n');
+    QByteArray bytes = text.toUtf8();
+    if (m_Crlf) {
+        bytes.replace("\n", "\r\n");
+    }
+    if (m_Utf8Bom) {
+        bytes.prepend("\xef\xbb\xbf");
+    }
+    if (file.write(bytes) != bytes.size() || !file.commit()) {
+        return false;
+    }
+    document()->setModified(false);
+    return true;
 }
 
 void SourceCodeEdit::transformText(const bool upper)
@@ -440,7 +369,6 @@ void SourceCodeEdit::transformText(const bool upper)
     QString after = upper ? before.toUpper() : before.toLower();
     if (before != after) {
         cursor.beginEditBlock();
-        cursor.deleteChar();
         cursor.insertText(after);
         cursor.endEditBlock();
         setTextCursor(cursor);
@@ -468,17 +396,6 @@ void SourceCodeEdit::wheelEvent(QWheelEvent *event)
 SourceCodeSidebarWidget::SourceCodeSidebarWidget(SourceCodeEdit *edit)
     : QWidget(edit), m_Edit(edit)
 {
-}
-
-void SourceCodeSidebarWidget::leaveEvent(QEvent *e)
-{
-    Q_UNUSED(e)
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    QMouseEvent copy(QEvent::MouseMove, QPointF(-1, -1), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
-#else
-    QMouseEvent copy(QEvent::MouseMove, QPoint(-1, -1), Qt::NoButton, nullptr, nullptr);
-#endif
-    mouseEvent(&copy);
 }
 
 void SourceCodeSidebarWidget::paintEvent(QPaintEvent *e)
@@ -516,28 +433,13 @@ void SourceCodeSidebarWidget::paintEvent(QPaintEvent *e)
     }
 }
 
-void SourceCodeSidebarWidget::mouseEvent(QMouseEvent *e)
-{
-    QTextCursor cursor = m_Edit->cursorForPosition(QPoint(0, e->pos().y()));
-    if ((e->type() == QEvent::MouseButtonPress) && (e->button() == Qt::LeftButton)) {
-        cursor.movePosition(QTextCursor::EndOfBlock);
-        cursor.movePosition(QTextCursor::StartOfBlock, QTextCursor::KeepAnchor);
-        cursor.setVisualNavigation(true);
-        m_Edit->setTextCursor(cursor);
-    }
-}
-
-void SourceCodeSidebarWidget::mouseMoveEvent(QMouseEvent *event)
-{
-    mouseEvent(event);
-}
 void SourceCodeSidebarWidget::mousePressEvent(QMouseEvent *event)
 {
-    mouseEvent(event);
-}
-void SourceCodeSidebarWidget::mouseReleaseEvent(QMouseEvent *event)
-{
-    mouseEvent(event);
+    if (event->button() == Qt::LeftButton) {
+        QTextCursor cursor = m_Edit->cursorForPosition(QPoint(0, event->position().toPoint().y()));
+        cursor.select(QTextCursor::LineUnderCursor);
+        m_Edit->setTextCursor(cursor);
+    }
 }
 
 QSize SourceCodeSidebarWidget::sizeHint() const

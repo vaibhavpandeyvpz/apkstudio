@@ -18,7 +18,7 @@ private:
 public:
     explicit ImageViewerWidget(QWidget *parent = nullptr);
     QString filePath();
-    void open(const QString &path);
+    bool open(const QString &path);
     void zoomIn();
     void zoomOut();
     void zoomReset();

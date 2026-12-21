@@ -53,11 +53,7 @@ private:
     void performSearch();
     void updateResults();
     void onResultClicked(QListWidgetItem *item);
-    void scanDirectory(const QString &dirPath, const QString &searchTerm, 
-                      bool caseSensitive, bool wholeWords, bool useRegexp);
-    bool isTextFile(const QString &filePath);
-    QStringList getTextFileExtensions();
-    void highlightMatchInPreview(const QString &text, int matchStart, int matchLength);
+    void scanDirectory(const QString &dirPath, const QRegularExpression &pattern);
 private slots:
     void handleSearch();
     void handleResultSelectionChanged();

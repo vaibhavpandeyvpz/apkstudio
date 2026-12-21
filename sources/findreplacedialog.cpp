@@ -6,6 +6,7 @@
 #include <QRegularExpression>
 #include <QVBoxLayout>
 #include "findreplacedialog.h"
+#include "searchpattern.h"
 
 FindReplaceDialog::FindReplaceDialog(const bool replace, QWidget *parent)
     : QDialog(parent), m_Edit(nullptr)
@@ -49,7 +50,7 @@ QLayout *FindReplaceDialog::buildForm(const bool replace)
     directionsl->addWidget(new QRadioButton(tr("Up"), this));
     directionsl->addWidget(m_RadioDown = new QRadioButton(tr("Down"), this));
     flagsl->addWidget(m_CheckCase = new QCheckBox(tr("Case Sensitive"), this));
-    flagsl->addWidget(m_CheckWhole = new QCheckBox(tr("Whole Text"), this));
+    flagsl->addWidget(m_CheckWhole = new QCheckBox(tr("Whole words"), this));
     flagsl->addWidget(m_CheckRegexp = new QCheckBox(tr("Use Regexp"), this));
     form->addRow(tr("Find"), m_EditFind = new QLineEdit(this));
     if (replace) {
@@ -67,72 +68,106 @@ QLayout *FindReplaceDialog::buildForm(const bool replace)
     return layout;
 }
 
-void FindReplaceDialog::findInTextEdit(const bool next)
+bool FindReplaceDialog::searchPattern(QRegularExpression &pattern)
 {
-    bool found = false;
-    if (m_Edit) {
-        m_LabelMessage->setText(QString());
-        const QString term = m_EditFind->text();
-        QTextDocument::FindFlags flags;
-        if (!next) {
-            flags |= QTextDocument::FindBackward;
-        }
-        if (m_CheckCase->isChecked()) {
-            flags |= QTextDocument::FindCaseSensitively;
-        }
-        if (m_CheckWhole->isChecked()) {
-            flags |= QTextDocument::FindWholeWords;
-        }
-        QTextCursor cursor;
-        if (m_CheckRegexp->isChecked()) {
-            QRegularExpression regex(term, (m_CheckCase->isChecked() ? QRegularExpression::NoPatternOption : QRegularExpression::CaseInsensitiveOption));
-            cursor = m_Edit->document()->find(regex, cursor, flags);
-            m_Edit->setTextCursor(cursor);
-            found = !cursor.isNull();
-        } else {
-            found = m_Edit->find(term, flags);
-        }
-        if (!found) {
-            cursor.setPosition(QTextCursor::Start);
-            m_Edit->setTextCursor(cursor);
-        }
+    const QString term = m_EditFind->text();
+    if (!m_Edit || term.isEmpty()) {
+        m_LabelMessage->setText(tr("Enter a search term."));
+        return false;
     }
-    if (!found) {
-        m_LabelMessage->setText(tr("Could not find the search term."));
+    pattern = makeSearchPattern(term, m_CheckRegexp->isChecked(),
+                                m_CheckWhole->isChecked(), m_CheckCase->isChecked());
+    if (!pattern.isValid()) {
+        m_LabelMessage->setText(pattern.errorString());
+        return false;
     }
+    m_LabelMessage->clear();
+    return true;
 }
 
 void FindReplaceDialog::handleFind()
 {
-    findInTextEdit(m_RadioDown->isChecked());
+    QRegularExpression pattern;
+    if (!searchPattern(pattern)) {
+        return;
+    }
+    auto cursor = m_Edit->textCursor();
+    const bool down = m_RadioDown->isChecked();
+    const QString text = m_Edit->toPlainText();
+    auto matches = pattern.globalMatch(text, down ? cursor.selectionEnd() : 0);
+    QRegularExpressionMatch target;
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        if (!down && match.capturedEnd() > cursor.selectionStart()) {
+            break;
+        }
+        if (match.capturedLength()) {
+            target = match;
+            if (down) {
+                break;
+            }
+        }
+    }
+    if (!target.hasMatch()) {
+        m_LabelMessage->setText(tr("No further matches."));
+        return;
+    }
+    cursor.setPosition(target.capturedStart());
+    cursor.setPosition(target.capturedEnd(), QTextCursor::KeepAnchor);
+    m_Edit->setTextCursor(cursor);
+    m_Edit->ensureCursorVisible();
 }
 
 void FindReplaceDialog::handleReplace()
 {
-    if (m_Edit && !m_Edit->isReadOnly()) {
-        if (m_Edit->textCursor().hasSelection()) {
-            m_Edit->textCursor().insertText(m_EditReplacement->text());
-            findInTextEdit(m_RadioDown->isChecked());
-        } else {
-            findInTextEdit(m_RadioDown->isChecked());
-        }
+    QRegularExpression pattern;
+    if (!m_EditReplacement || !searchPattern(pattern) || m_Edit->isReadOnly()) {
+        return;
     }
+    auto cursor = m_Edit->textCursor();
+    const int start = cursor.selectionStart();
+    const auto match = pattern.match(m_Edit->toPlainText(), start);
+    if (cursor.hasSelection() && match.hasMatch() && match.capturedStart() == start
+            && match.capturedEnd() == cursor.selectionEnd()) {
+        cursor.insertText(m_EditReplacement->text());
+        if (!m_RadioDown->isChecked()) {
+            cursor.setPosition(start);
+        }
+        m_Edit->setTextCursor(cursor);
+    }
+    handleFind();
 }
 
 void FindReplaceDialog::handleReplaceAll()
 {
-    if (m_Edit && !m_Edit->isReadOnly()) {
-        int i = 0;
-        while (m_Edit->textCursor().hasSelection()) {
-            m_Edit->textCursor().insertText(m_EditReplacement->text());
-            findInTextEdit(m_RadioDown->isChecked());
-            i++;
-        }
-        m_LabelMessage->setText(tr("Replace %1 occurrences of the search term.").arg(i));
+    QRegularExpression pattern;
+    if (!m_EditReplacement || !searchPattern(pattern) || m_Edit->isReadOnly()) {
+        return;
     }
+    // Search the original text once. Applying edits in reverse keeps offsets
+    // valid even when replacements contain the search term.
+    const QString text = m_Edit->toPlainText();
+    auto matches = pattern.globalMatch(text);
+    QList<QPair<int, int>> ranges;
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        if (match.capturedLength() > 0) {
+            ranges.append(qMakePair(int(match.capturedStart()), int(match.capturedEnd())));
+        }
+    }
+    auto cursor = m_Edit->textCursor();
+    cursor.beginEditBlock();
+    for (auto it = ranges.crbegin(); it != ranges.crend(); ++it) {
+        cursor.setPosition(it->first);
+        cursor.setPosition(it->second, QTextCursor::KeepAnchor);
+        cursor.insertText(m_EditReplacement->text());
+    }
+    cursor.endEditBlock();
+    m_LabelMessage->setText(tr("Replaced %1 occurrences.").arg(ranges.size()));
 }
 
 void FindReplaceDialog::setTextEdit(QPlainTextEdit *edit)
 {
     m_Edit = edit;
+    m_Buttons->setEnabled(edit != nullptr);
 }

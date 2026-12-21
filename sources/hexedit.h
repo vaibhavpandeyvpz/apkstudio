@@ -13,7 +13,8 @@ private:
 public:
     explicit HexEdit(QWidget *parent = nullptr);
     QString filePath();
-    void open(const QString &path);
+    bool isModified() const;
+    bool open(const QString &path);
     bool save();
 };
 

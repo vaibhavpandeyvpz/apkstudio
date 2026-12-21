@@ -22,11 +22,11 @@
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextStream>
-#include <QTimer>
 #include <QVBoxLayout>
 #include "findinfilesdialog.h"
 #include "mainwindow.h"
 #include "sourcecodeedit.h"
+#include "searchpattern.h"
 
 FindInFilesDialog::FindInFilesDialog(MainWindow *parent)
     : QDialog(parent), m_MainWindow(parent), m_SearchRoot()
@@ -40,9 +40,6 @@ FindInFilesDialog::FindInFilesDialog(MainWindow *parent)
 #endif
     
     buildUI();
-    
-    // Connect search button and Enter key
-    connect(m_EditSearch, &QLineEdit::returnPressed, this, &FindInFilesDialog::handleSearch);
 }
 
 void FindInFilesDialog::buildUI()
@@ -59,6 +56,7 @@ void FindInFilesDialog::buildUI()
     searchLayout->addWidget(m_EditSearch);
     
     auto searchButton = new QPushButton(tr("Search"), this);
+    searchButton->setDefault(true);
     connect(searchButton, &QPushButton::clicked, this, &FindInFilesDialog::handleSearch);
     searchLayout->addWidget(searchButton);
     mainLayout->addLayout(searchLayout);
@@ -119,138 +117,52 @@ void FindInFilesDialog::buildUI()
 
 void FindInFilesDialog::setSearchRoot(const QString &rootPath)
 {
-    m_SearchRoot = rootPath;
-}
-
-QStringList FindInFilesDialog::getTextFileExtensions()
-{
-    // Match the extensions used in MainWindow
-    return QStringList() << "java" << "html" << "properties" << "smali" 
-                        << "txt" << "xml" << "yaml" << "yml" << "cpp" 
-                        << "h" << "c" << "hpp" << "cc" << "cxx" << "js" 
-                        << "ts" << "json" << "css" << "md" << "sh" << "bat" 
-                        << "cmake" << "py" << "gradle" << "kt" << "pro" 
-                        << "pri" << "qrc" << "ui" << "qml";
-}
-
-bool FindInFilesDialog::isTextFile(const QString &filePath)
-{
-    QFileInfo info(filePath);
-    QString extension = info.suffix().toLower();
-    return getTextFileExtensions().contains(extension);
-}
-
-void FindInFilesDialog::scanDirectory(const QString &dirPath, const QString &searchTerm,
-                                     bool caseSensitive, bool wholeWords, bool useRegexp)
-{
-    QDir dir(dirPath);
-    if (!dir.exists()) {
-        return;
+    if (rootPath != m_SearchRoot) {
+        m_SearchRoot = rootPath;
+        m_Matches.clear();
+        m_ResultsList->clear();
+        m_PreviewText->clear();
+        m_LabelStatus->setText(tr("Ready"));
     }
-    
-    QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, 
-                                              QDir::Name | QDir::DirsFirst);
-    
+}
+
+void FindInFilesDialog::scanDirectory(const QString &dirPath, const QRegularExpression &pattern)
+{
+    const auto entries = QDir(dirPath).entryInfoList(
+        QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDir::Name | QDir::DirsFirst);
     for (const QFileInfo &info : entries) {
+        if (info.isSymLink() || info.isJunction()) {
+            continue;
+        }
         if (info.isDir()) {
-            // Recursively scan subdirectories
-            scanDirectory(info.absoluteFilePath(), searchTerm, caseSensitive, wholeWords, useRegexp);
-        } else if (info.isFile() && isTextFile(info.absoluteFilePath())) {
-            // Search in text file
-            QFile file(info.absoluteFilePath());
-            if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                continue;
-            }
-            
-            QTextStream in(&file);
-            in.setEncoding(QStringConverter::Utf8);
-            int lineNumber = 1;
-            
-            QRegularExpression regex;
-            if (useRegexp) {
-                QRegularExpression::PatternOptions options = QRegularExpression::NoPatternOption;
-                if (!caseSensitive) {
-                    options |= QRegularExpression::CaseInsensitiveOption;
-                }
-                regex = QRegularExpression(searchTerm, options);
-                if (!regex.isValid()) {
-                    continue;
+            scanDirectory(info.absoluteFilePath(), pattern);
+            continue;
+        }
+        QFile file(info.absoluteFilePath());
+        if (!SourceCodeEdit::isTextFile(file.fileName()) || !file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            continue;
+        }
+        QTextStream in(&file);
+        in.setEncoding(QStringConverter::Utf8);
+        int lineNumber = 0;
+        while (!in.atEnd()) {
+            const QString line = in.readLine();
+            ++lineNumber;
+            auto matches = pattern.globalMatch(line);
+            while (matches.hasNext()) {
+                const auto match = matches.next();
+                if (match.capturedLength() > 0) {
+                    m_Matches.append(SearchMatch{file.fileName(), lineNumber, line,
+                        int(match.capturedStart()), int(match.capturedLength())});
                 }
             }
-            
-            while (!in.atEnd()) {
-                QString line = in.readLine();
-                bool found = false;
-                int matchStart = -1;
-                int matchLength = 0;
-                
-                if (useRegexp) {
-                    QRegularExpressionMatch match = regex.match(line);
-                    if (match.hasMatch()) {
-                        found = true;
-                        matchStart = match.capturedStart();
-                        matchLength = match.capturedLength();
-                    }
-                } else {
-                    QString searchText = searchTerm;
-                    QString lineText = line;
-                    
-                    if (!caseSensitive) {
-                        searchText = searchText.toLower();
-                        lineText = lineText.toLower();
-                    }
-                    
-                    int pos = lineText.indexOf(searchText);
-                    if (pos >= 0) {
-                        if (wholeWords) {
-                            // Check if it's a whole word
-                            bool isWholeWord = true;
-                            if (pos > 0) {
-                                QChar prev = line.at(pos - 1);
-                                if (prev.isLetterOrNumber() || prev == '_') {
-                                    isWholeWord = false;
-                                }
-                            }
-                            if (pos + searchText.length() < line.length()) {
-                                QChar next = line.at(pos + searchText.length());
-                                if (next.isLetterOrNumber() || next == '_') {
-                                    isWholeWord = false;
-                                }
-                            }
-                            if (!isWholeWord) {
-                                pos = -1;
-                            }
-                        }
-                        
-                        if (pos >= 0) {
-                            found = true;
-                            matchStart = pos;
-                            matchLength = searchTerm.length();
-                        }
-                    }
-                }
-                
-                if (found) {
-                    SearchMatch match;
-                    match.filePath = info.absoluteFilePath();
-                    match.lineNumber = lineNumber;
-                    match.lineText = line;
-                    match.matchStart = matchStart;
-                    match.matchLength = matchLength;
-                    m_Matches.append(match);
-                }
-                
-                lineNumber++;
-            }
-            
-            file.close();
         }
     }
 }
 
 void FindInFilesDialog::performSearch()
 {
-    QString searchTerm = m_EditSearch->text().trimmed();
+    QString searchTerm = m_EditSearch->text();
     if (searchTerm.isEmpty()) {
         m_LabelStatus->setText(tr("Please enter a search term."));
         return;
@@ -265,24 +177,15 @@ void FindInFilesDialog::performSearch()
     m_ResultsList->clear();
     m_PreviewText->clear();
     
+    const auto pattern = makeSearchPattern(searchTerm, m_CheckRegexp->isChecked(),
+                                          m_CheckWhole->isChecked(), m_CheckCase->isChecked());
+    if (!pattern.isValid()) {
+        m_LabelStatus->setText(tr("Invalid regular expression: %1").arg(pattern.errorString()));
+        return;
+    }
     m_ProgressBar->setVisible(true);
     m_LabelStatus->setText(tr("Searching..."));
-    QApplication::processEvents();
-    
-    bool caseSensitive = m_CheckCase->isChecked();
-    bool wholeWords = m_CheckWhole->isChecked();
-    bool useRegexp = m_CheckRegexp->isChecked();
-    
-    if (useRegexp) {
-        QRegularExpression testRegex(searchTerm);
-        if (!testRegex.isValid()) {
-            m_LabelStatus->setText(tr("Invalid regular expression: %1").arg(testRegex.errorString()));
-            m_ProgressBar->setVisible(false);
-            return;
-        }
-    }
-    
-    scanDirectory(m_SearchRoot, searchTerm, caseSensitive, wholeWords, useRegexp);
+    scanDirectory(m_SearchRoot, pattern);
     
     m_ProgressBar->setVisible(false);
     updateResults();
@@ -307,8 +210,6 @@ void FindInFilesDialog::updateResults()
     // Add items to list
     for (auto it = fileMatches.begin(); it != fileMatches.end(); ++it) {
         QString filePath = it.key();
-        QFileInfo fileInfo(filePath);
-        QString fileName = fileInfo.fileName();
         QString relativePath = QDir(m_SearchRoot).relativeFilePath(filePath);
         
         // File header item
@@ -381,11 +282,7 @@ void FindInFilesDialog::handleResultSelectionChanged()
             for (int i = startLine; i < endLine; i++) {
                 QString lineNum = QString::number(i + 1).rightJustified(4, ' ');
                 QString line = lines[i];
-                if (i == match.lineNumber - 1) {
-                    preview += QString("%1: %2\n").arg(lineNum).arg(line);
-                } else {
-                    preview += QString("%1: %2\n").arg(lineNum).arg(line);
-                }
+                preview += QString("%1: %2\n").arg(lineNum).arg(line);
             }
             
             m_PreviewText->setPlainText(preview);
@@ -419,31 +316,23 @@ void FindInFilesDialog::onResultClicked(QListWidgetItem *item)
     
     SearchMatch match = data.value<SearchMatch>();
     
-    // Open file in main window
-    if (m_MainWindow) {
-        // Open the file first
-        m_MainWindow->openFile(match.filePath);
-        
-        // Wait a bit for the file to open, then navigate to the line
-        QTimer::singleShot(100, [this, match]() {
-            auto widget = m_MainWindow->findTabWidget(match.filePath);
-            if (widget) {
-                auto edit = dynamic_cast<SourceCodeEdit *>(widget);
-                if (edit) {
-                    edit->gotoLine(match.lineNumber);
-                    
-                    // Highlight the match
-                    QTextCursor cursor = edit->textCursor();
-                    QTextBlock block = edit->document()->findBlockByLineNumber(match.lineNumber - 1);
-                    if (block.isValid()) {
-                        cursor.setPosition(block.position() + match.matchStart);
-                        cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, match.matchLength);
-                        edit->setTextCursor(cursor);
-                        edit->ensureCursorVisible();
-                    }
-                }
-            }
-        });
+    if (!m_MainWindow) {
+        return;
     }
+    m_MainWindow->openFile(match.filePath);
+    auto edit = qobject_cast<SourceCodeEdit *>(m_MainWindow->findTabWidget(match.filePath));
+    if (!edit) {
+        return;
+    }
+    const auto block = edit->document()->findBlockByNumber(match.lineNumber - 1);
+    if (!block.isValid() || block.text() != match.lineText) {
+        m_LabelStatus->setText(tr("The file changed. Run the search again."));
+        return;
+    }
+    QTextCursor cursor(block);
+    cursor.setPosition(block.position() + match.matchStart);
+    cursor.setPosition(cursor.position() + match.matchLength, QTextCursor::KeepAnchor);
+    edit->setTextCursor(cursor);
+    edit->ensureCursorVisible();
 }
 

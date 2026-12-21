@@ -18,6 +18,7 @@ FlickCharm::FlickCharm(QObject *parent): QObject(parent)
 
 FlickCharm::~FlickCharm()
 {
+    qDeleteAll(d->flickData);
     delete d;
 }
 
@@ -28,7 +29,7 @@ void FlickCharm::activateOn(QWidget *widget)
         QWidget *viewport = scrollArea->viewport();
         viewport->installEventFilter(this);
         scrollArea->installEventFilter(this);
-        d->flickData.remove(viewport);
+        delete d->flickData.take(viewport);
         d->flickData[viewport] = new FlickData;
         d->flickData[viewport]->widget = widget;
         d->flickData[viewport]->state = FlickData::Steady;
@@ -43,8 +44,7 @@ void FlickCharm::deactivateFrom(QWidget *widget)
         QWidget *viewport = scrollArea->viewport();
         viewport->removeEventFilter(this);
         scrollArea->removeEventFilter(this);
-        delete d->flickData[viewport];
-        d->flickData.remove(viewport);
+        delete d->flickData.take(viewport);
         return;
     }
 }
@@ -113,8 +113,8 @@ bool FlickCharm::eventFilter(QObject *object, QEvent *event)
             consumed = true;
             data->state = FlickData::Steady;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-            QMouseEvent *event1 = new QMouseEvent(QEvent::MouseButtonPress, QPointF(data->pressPos), data->pressPos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier, QPointingDevice::primaryPointingDevice());
-            QMouseEvent *event2 = new QMouseEvent(mouseEvent->type(), QPointF(mouseEvent->pos()), mouseEvent->globalPos(), mouseEvent->button(), mouseEvent->buttons(), mouseEvent->modifiers(), QPointingDevice::primaryPointingDevice());
+            QMouseEvent *event1 = new QMouseEvent(QEvent::MouseButtonPress, QPointF(data->pressPos), viewport->mapToGlobal(data->pressPos), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier, QPointingDevice::primaryPointingDevice());
+            QMouseEvent *event2 = new QMouseEvent(mouseEvent->type(), mouseEvent->position(), mouseEvent->globalPosition(), mouseEvent->button(), mouseEvent->buttons(), mouseEvent->modifiers(), QPointingDevice::primaryPointingDevice());
 #else
             QMouseEvent *event1 = new QMouseEvent(QEvent::MouseButtonPress, data->pressPos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
             QMouseEvent *event2 = new QMouseEvent(*mouseEvent);
