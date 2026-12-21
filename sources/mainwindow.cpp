@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
@@ -53,20 +54,15 @@
 #include "sourcecodeedit.h"
 #include "smalinavigationdialog.h"
 
-#define COLOR_CODE 0x2ad2c9
-#define COLOR_COMMAND 0xd0d2d3
-#define COLOR_OUTPUT 0xffffff
-#define COLOR_ERROR 0xfb0a2a
-
-#define CODE_RESTART 60600
+#include "studio.h"
 
 #define URL_CONTRIBUTE "https://github.com/vaibhavpandeyvpz/apkstudio"
 #define URL_DOCUMENTATION "https://vaibhavpandey.com/apkstudio/"
 #define URL_ISSUES URL_CONTRIBUTE "/issues"
 #define URL_THANKS "https://forum.xda-developers.com/showthread.php?t=2493107"
 
-#define WINDOW_WIDTH 800
-#define WINDOW_HEIGHT 600
+#define WINDOW_WIDTH 1200
+#define WINDOW_HEIGHT 800
 
 MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
     : QMainWindow(parent), m_FindReplaceDialog(nullptr), m_FindInFilesDialog(nullptr), m_UpdatedVersions(versions)
@@ -74,18 +70,19 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
     addDockWidget(Qt::LeftDockWidgetArea, m_DockProject = buildProjectsDock());
     addDockWidget(Qt::LeftDockWidgetArea, m_DockFiles = buildFilesDock());
     addDockWidget(Qt::BottomDockWidgetArea, m_DockConsole = buildConsoleDock());
-    addToolBar(Qt::LeftToolBarArea, m_MainToolBar = buildMainToolBar());
-    // Install event filter to sync menu action when toolbar is hidden/shown via context menu
-    m_MainToolBar->installEventFilter(this);
+    setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+    m_MainToolBar = new QToolBar(tr("Main toolbar"), this);
+    m_MainToolBar->setObjectName("MainToolbar");
+    setMenuBar(buildMenuBar());
     setCentralWidget(buildCentralWidget());
+    setAcceptDrops(true);
     m_ToolUpdates = new ToolUpdates(this);
     auto updateTimer = new QTimer(this);
     const auto check = [this] { m_ToolUpdates->check(m_UpdatedVersions, false); };
     connect(updateTimer, &QTimer::timeout, this, check);
     updateTimer->start(60 * 60 * 1000);
     QTimer::singleShot(3000, this, check);
-    setMenuBar(buildMenuBar());
-    setMinimumSize(WINDOW_WIDTH, WINDOW_HEIGHT);
+    setMinimumSize(780, 540);
     setStatusBar(buildStatusBar(versions));
     updateWindowTitle();
     
@@ -103,14 +100,13 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
         resize(settings.value("app_size", QSize(WINDOW_WIDTH, WINDOW_HEIGHT)).toSize());
     }
     const QVariant state = settings.value("dock_state");
-    if (state.isValid()) {
-        restoreState(state.toByteArray());
+    if (!state.isValid() || !restoreState(state.toByteArray(), 1)) {
+        resizeDocks({m_DockProject}, {280}, Qt::Horizontal);
+        m_DockFiles->hide();
+        m_DockConsole->hide();
+        m_DockProject->hide();
     }
-    m_ActionViewProject->setChecked(m_DockProject->isVisible());
-    m_ActionViewFiles->setChecked(m_DockFiles->isVisible());
-    m_ActionViewConsole->setChecked(m_DockConsole->isVisible());
-    m_ActionViewToolBar->setChecked(m_MainToolBar->isVisible());
-    
+
     // Ensure main window gets focus instead of search boxes
     setFocus();
     
@@ -122,10 +118,19 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
     QTimer::singleShot(500, this, [this, versions] {
         QSettings settings;
         const QStringList files = settings.value("open_files").toStringList();
+        const QString project = settings.value("open_project").toString();
+        if (!project.isEmpty() && QDir(project).exists() && std::any_of(files.cbegin(), files.cend(),
+                [&](const QString &file) { return file.startsWith(project + '/') && QFile::exists(file); })) {
+            openProject(project, true);
+        }
         foreach (const QString &file, files) {
             if (QFile::exists(file)) {
                 openFile(file);
             }
+        }
+        const int active = findTabIndex(settings.value("active_file").toString());
+        if (active >= 0) {
+            m_TabEditors->setCurrentIndex(active);
         }
         // A failed version probe can mean an incompatible Java runtime.
         // Offer downloads only for missing tools, with Java first.
@@ -165,54 +170,18 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
     });
 }
 
-QWidget *MainWindow::buildCentralWidget()
-{
-    m_CentralStack = new QStackedWidget(this);
-    auto empty = new QLabel(m_CentralStack);
-    empty->setAlignment(Qt::AlignCenter);
-    empty->setMargin(32);
-    empty->setStyleSheet("QLabel { color: rgba(0, 0, 0, 50%) }");
-    empty->setText(tr("<h1>%1</h1><p>%2</p>")
-                .arg("No files open.")
-                .arg("You need to decompile an APK first or open an already decompiled folder. Once done, click on any file in the tree on the left to view/edit it."));
-    empty->setWordWrap(true);
-    m_CentralStack->addWidget(empty);
-    m_CentralStack->addWidget(m_TabEditors = new QTabWidget(this));
-    connect(m_TabEditors, &QTabWidget::currentChanged, this, &MainWindow::handleTabChanged);
-    connect(m_TabEditors, &QTabWidget::tabCloseRequested, this, &MainWindow::handleTabCloseRequested);
-    m_TabEditors->setTabsClosable(true);
-    m_CentralStack->setCurrentIndex(0);
-    return m_CentralStack;
-}
-
 QDockWidget *MainWindow::buildConsoleDock()
 {
     auto dock = new QDockWidget(tr("Console"), this);
-    QFont font;
-#ifdef Q_OS_WIN
-    font.setFamily("Courier New");
-#elif defined(Q_OS_MACOS)
-    font.setFamily("Monaco");
-#else
-    font.setFamily("Ubuntu Mono");
-#endif
-    font.setFixedPitch(true);
-    font.setPointSize(10);
-    font.setStyleHint(QFont::Monospace);
-    QFontMetrics metrics(font);
-    QPalette palette;
-    palette.setColor(QPalette::Active, QPalette::Base, QColor("#000000"));
-    palette.setColor(QPalette::Inactive, QPalette::Base, QColor("#111111"));
-    m_EditConsole = new QTextEdit(this);
-    m_EditConsole->setFont(font);
+    m_EditConsole = new QTextEdit(dock);
+    m_EditConsole->setAccessibleName(tr("Command output"));
+    m_EditConsole->setFont(Studio::editorFont());
     m_EditConsole->setFrameStyle(QFrame::NoFrame);
-    m_EditConsole->setPalette(palette);
     m_EditConsole->setReadOnly(true);
-    m_EditConsole->setTabStopDistance(4 * metrics.horizontalAdvance('8'));
-    m_EditConsole->setWordWrapMode(QTextOption::NoWrap);
+    m_EditConsole->document()->setMaximumBlockCount(10000);
+    m_EditConsole->setLineWrapMode(QTextEdit::NoWrap);
     connect(ProcessOutput::instance(), &ProcessOutput::commandFinished, this, &MainWindow::handleCommandFinished);
     connect(ProcessOutput::instance(), &ProcessOutput::commandStarting, this, &MainWindow::handleCommandStarting);
-    setContentsMargins(2, 2, 2, 2);
     dock->setObjectName("ConsoleDock");
     dock->setWidget(m_EditConsole);
     return dock;
@@ -220,20 +189,22 @@ QDockWidget *MainWindow::buildConsoleDock()
 
 QDockWidget *MainWindow::buildFilesDock()
 {
-    auto dock = new QDockWidget(tr("Files"), this);
+    auto dock = new QDockWidget(tr("Open files"), this);
     auto widget = new QWidget(this);
     auto layout = new QVBoxLayout(widget);
-    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(2);
-    
     m_SearchFiles = new QLineEdit(this);
+    widget->setObjectName("DockBody");
+    layout->setContentsMargins(6, 4, 6, 4);
+    m_SearchFiles->addAction(Studio::icon("search"), QLineEdit::LeadingPosition);
     m_SearchFiles->setPlaceholderText(tr("Search in open files..."));
     m_SearchFiles->setClearButtonEnabled(true);
+    m_SearchFiles->setAccessibleName(m_SearchFiles->placeholderText());
     connect(m_SearchFiles, &QLineEdit::textChanged, this, &MainWindow::handleFilesSearchChanged);
     layout->addWidget(m_SearchFiles);
     
     m_ListOpenFiles = new QListView(this);
-    m_ListOpenFiles->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_ListOpenFiles->setAccessibleName(tr("Open files"));
     m_ListOpenFiles->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_ListOpenFiles->setMinimumWidth(240);
     m_ModelOpenFiles = new QStandardItemModel(m_ListOpenFiles);
@@ -251,84 +222,68 @@ QDockWidget *MainWindow::buildFilesDock()
     }
     layout->addWidget(m_ListOpenFiles);
     
-    widget->setLayout(layout);
     dock->setObjectName("FilesDock");
     dock->setWidget(widget);
     return dock;
 }
 
-QToolBar *MainWindow::buildMainToolBar()
-{
-    auto toolbar = new QToolBar(tr("Sidebar"), this);
-    toolbar->addAction(QIcon(":/icons/icons8/icons8-android-os-48.png"), tr("Open APK"), this, &MainWindow::handleActionApk);
-    toolbar->addAction(QIcon(":/icons/icons8/icons8-folder-48.png"), tr("Open folder"), this, &MainWindow::handleActionFolder);
-    toolbar->addSeparator();
-    toolbar->addAction(QIcon(":/icons/icons8/icons8-gear-48.png"), tr("Settings"), this, &MainWindow::handleActionSettings);
-    auto empty = new QWidget(this);
-    empty->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    toolbar->addWidget(empty);
-    m_ActionBuild2 = toolbar->addAction(QIcon(":/icons/icons8/icons8-hammer-48.png"), tr("Project build"), this, &MainWindow::handleActionBuild);
-    m_ActionBuild2->setEnabled(false);
-    m_ActionInstall2 = toolbar->addAction(QIcon(":/icons/icons8/icons8-software-installer-48.png"), tr("Project install"), this, &MainWindow::handleActionInstall);
-    m_ActionInstall2->setEnabled(false);
-    toolbar->setIconSize(QSize(48, 48));
-    toolbar->setMovable(false);
-    toolbar->setObjectName("Toolbar");
-    return toolbar;
-}
-
 QMenuBar *MainWindow::buildMenuBar()
 {
     auto menubar = new QMenuBar(this);
-    auto file = menubar->addMenu(tr("File"));
-    auto open = file->addMenu(tr("Open"));
-    open->addAction(tr("APK"), QKeySequence::New, this, &MainWindow::handleActionApk);
-    open->addAction(tr("Folder"), QKeySequence::Open, this, &MainWindow::handleActionFolder);
-    open->addAction(tr("Apktool project..."), this, [this] {
+    auto file = menubar->addMenu(tr("&File"));
+    m_ActionApk = file->addAction(Studio::icon("package_2"), tr("Open APK..."), QKeySequence::New, this, &MainWindow::handleActionApk);
+    m_ActionFolder = file->addAction(Studio::icon("folder_open"), tr("Open folder..."), QKeySequence::Open, this, &MainWindow::handleActionFolder);
+    m_ActionFile = file->addAction(Studio::icon("file_open"), tr("Open file..."), Qt::CTRL | Qt::ALT | Qt::Key_O, this, &MainWindow::handleActionFile);
+    file->addAction(tr("Open Apktool project..."), this, [this] {
         const QString path = QFileDialog::getOpenFileName(this, tr("Open Apktool project"),
             QSettings().value("open_project").toString(), tr("Apktool project (apktool.yml)"));
         if (!path.isEmpty()) {
             openProject(QFileInfo(path).absolutePath());
         }
     });
-    open->addSeparator();
-    open->addAction(tr("File"), this, &MainWindow::handleActionFile);
     file->addSeparator();
-    m_ActionClose = file->addAction(tr("Close"), QKeySequence::Close, this, &MainWindow::handleActionClose);
+    m_ActionClose = file->addAction(Studio::icon("close"), tr("Close"), QKeySequence::Close, this, &MainWindow::handleActionClose);
     m_ActionClose->setEnabled(false);
-    m_ActionCloseAll = file->addAction(tr("Close all"), this, &MainWindow::handleActionCloseAll);
+    m_ActionCloseAll = file->addAction(Studio::icon("close"), tr("Close all"), this, &MainWindow::handleActionCloseAll);
     m_ActionCloseAll->setEnabled(false);
     file->addSeparator();
-    m_ActionSave = file->addAction(tr("Save"), QKeySequence::Save, this, &MainWindow::handleActionSave);
+    m_ActionSave = file->addAction(Studio::icon("save"), tr("Save"), QKeySequence::Save, this, &MainWindow::handleActionSave);
     m_ActionSave->setEnabled(false);
-    m_ActionSaveAll = file->addAction(tr("Save all"), this, &MainWindow::handleActionSaveAll);
+    m_ActionSaveAll = file->addAction(Studio::icon("save_as"), tr("Save all"), this, &MainWindow::handleActionSaveAll);
     m_ActionSaveAll->setEnabled(false);
     file->addSeparator();
     file->addAction(tr("Quit"), QKeySequence::Quit, this, &MainWindow::handleActionQuit);
-    auto edit = menubar->addMenu(tr("Edit"));
-    m_ActionUndo = edit->addAction(tr("Undo"), QKeySequence::Undo, this, &MainWindow::handleActionUndo);
+    auto edit = menubar->addMenu(tr("&Edit"));
+    m_ActionUndo = edit->addAction(Studio::icon("undo"), tr("Undo"), QKeySequence::Undo, this, &MainWindow::handleActionUndo);
     m_ActionUndo->setEnabled(false);
-    m_ActionRedo = edit->addAction(tr("Redo"), QKeySequence::Redo, this, &MainWindow::handleActionRedo);
+    m_ActionRedo = edit->addAction(Studio::icon("redo"), tr("Redo"), QKeySequence::Redo, this, &MainWindow::handleActionRedo);
     m_ActionRedo->setEnabled(false);
     edit->addSeparator();
-    m_ActionCut = edit->addAction(tr("Cut"), QKeySequence::Cut, this, &MainWindow::handleActionCut);
+    m_ActionCut = edit->addAction(Studio::icon("content_cut"), tr("Cut"), QKeySequence::Cut, this, &MainWindow::handleActionCut);
     m_ActionCut->setEnabled(false);
-    m_ActionCopy = edit->addAction(tr("Copy"), QKeySequence::Copy, this, &MainWindow::handleActionCopy);
+    m_ActionCopy = edit->addAction(Studio::icon("content_copy"), tr("Copy"), QKeySequence::Copy, this, &MainWindow::handleActionCopy);
     m_ActionCopy->setEnabled(false);
-    m_ActionPaste = edit->addAction(tr("Paste"), QKeySequence::Paste, this, &MainWindow::handleActionPaste);
+    m_ActionPaste = edit->addAction(Studio::icon("content_paste"), tr("Paste"), QKeySequence::Paste, this, &MainWindow::handleActionPaste);
     m_ActionPaste->setEnabled(false);
     edit->addSeparator();
-    m_ActionFind = edit->addAction(tr("Find"), QKeySequence::Find, this, &MainWindow::handleActionFind);
+    m_ActionFind = edit->addAction(Studio::icon("search"), tr("Find"), QKeySequence::Find, this, &MainWindow::handleActionFind);
     m_ActionFind->setEnabled(false);
-    m_ActionFindInFiles = edit->addAction(tr("Find in Files"), this, &MainWindow::handleActionFindInFiles);
-    m_ActionReplace = edit->addAction(tr("Replace"), QKeySequence::Replace, this, &MainWindow::handleActionReplace);
+    m_ActionFindInFiles = edit->addAction(Studio::icon("find_in_page"), tr("Find in files"), Qt::CTRL | Qt::SHIFT | Qt::Key_F, this, &MainWindow::handleActionFindInFiles);
+    m_ActionFindInFiles->setEnabled(false);
+    m_ActionReplace = edit->addAction(Studio::icon("find_replace"), tr("Replace"), QKeySequence::Replace, this, &MainWindow::handleActionReplace);
     m_ActionReplace->setEnabled(false);
-    m_ActionGoto = edit->addAction(tr("Go to"), this, &MainWindow::handleActionGoto);
+    auto navigate = menubar->addMenu(tr("&Navigate"));
+    m_ActionQuickOpen = navigate->addAction(Studio::icon("search"), tr("Quick open..."), Qt::CTRL | Qt::Key_P, this, [this] { quickOpen(false); });
+    m_ActionCommands = navigate->addAction(Studio::icon("keyboard_command_key"), tr("Command palette..."), Qt::CTRL | Qt::SHIFT | Qt::Key_P, this, [this] { quickOpen(true); });
+    m_ActionReveal = navigate->addAction(Studio::icon("my_location"), tr("Reveal in project"), this, &MainWindow::revealFile);
+    m_ActionReveal->setEnabled(false);
+    navigate->addSeparator();
+    m_ActionGoto = navigate->addAction(tr("Go to line..."), Qt::CTRL | Qt::Key_G, this, &MainWindow::handleActionGoto);
     m_ActionGoto->setEnabled(false);
-    m_ActionBack = edit->addAction(tr("Go back"), Qt::ALT | Qt::Key_Left, this, &MainWindow::goBack);
+    m_ActionBack = navigate->addAction(Studio::icon("arrow_back"), tr("Go back"), Qt::ALT | Qt::Key_Left, this, &MainWindow::goBack);
     m_ActionBack->setEnabled(false);
-    const auto addNavigation = [&](const QString &label, QKeySequence key, Smali::Lookup lookup) {
-        auto action = edit->addAction(label, key, this, [this, lookup] { navigateSmali(lookup); });
+    const auto addNavigation = [&](const QString &label, QKeySequence key, Smali::Lookup lookup, const QString &icon) {
+        auto action = navigate->addAction(Studio::icon(icon), label, key, this, [this, lookup] { navigateSmali(lookup); });
         action->setEnabled(false);
         m_SmaliActions << action;
     };
@@ -340,90 +295,74 @@ QMenuBar *MainWindow::buildMenuBar()
     });
     complete->setEnabled(false);
     m_SmaliActions << complete;
-    addNavigation(tr("Smali diagnostics..."), Qt::CTRL | Qt::SHIFT | Qt::Key_M, Smali::Lookup::Diagnostics);
-    addNavigation(tr("Call hierarchy..."), Qt::CTRL | Qt::ALT | Qt::Key_H, Smali::Lookup::Calls);
-    addNavigation(tr("Go to symbol..."), Qt::CTRL | Qt::SHIFT | Qt::Key_O, Smali::Lookup::Symbols);
-    addNavigation(tr("Go to definition"), Qt::Key_F12, Smali::Lookup::Definition);
-    addNavigation(tr("Find references"), Qt::SHIFT | Qt::Key_F12, Smali::Lookup::References);
+    addNavigation(tr("Smali diagnostics..."), Qt::CTRL | Qt::SHIFT | Qt::Key_M, Smali::Lookup::Diagnostics, "warning");
+    addNavigation(tr("Call hierarchy..."), Qt::CTRL | Qt::ALT | Qt::Key_H, Smali::Lookup::Calls, "account_tree");
+    addNavigation(tr("Go to symbol..."), Qt::CTRL | Qt::SHIFT | Qt::Key_O, Smali::Lookup::Symbols, "data_object");
+    addNavigation(tr("Go to definition"), Qt::Key_F12, Smali::Lookup::Definition, "code");
+    addNavigation(tr("Find references"), Qt::SHIFT | Qt::Key_F12, Smali::Lookup::References, "find_in_page");
     edit->addSeparator();
-    edit->addAction(tr("Settings"), QKeySequence::Preferences, this, &MainWindow::handleActionSettings);
-    auto view = menubar->addMenu(tr("View"));
-    m_ActionViewProject = view->addAction(tr("Project"));
-    m_ActionViewProject->setCheckable(true);
-    connect(m_ActionViewProject, &QAction::toggled, m_DockProject, &QDockWidget::setVisible);
-    connect(m_DockProject, &QDockWidget::visibilityChanged, [this](bool isVisible) {
-        if (!(windowState() & Qt::WindowMinimized)) {
-            m_ActionViewProject->setChecked(isVisible);
-        }
-    });
-    m_ActionViewFiles = view->addAction(tr("Files"));
-    m_ActionViewFiles->setCheckable(true);
-    connect(m_ActionViewFiles, &QAction::toggled, m_DockFiles, &QDockWidget::setVisible);
-    connect(m_DockFiles, &QDockWidget::visibilityChanged, [this](bool isVisible) {
-        if (!(windowState() & Qt::WindowMinimized)) {
-            m_ActionViewFiles->setChecked(isVisible);
-        }
-    });
-    m_ActionViewConsole = view->addAction(tr("Console"));
-    m_ActionViewConsole->setCheckable(true);
-    connect(m_ActionViewConsole, &QAction::toggled, m_DockConsole, &QDockWidget::setVisible);
-    connect(m_DockConsole, &QDockWidget::visibilityChanged, [this](bool isVisible) {
-        if (!(windowState() & Qt::WindowMinimized)) {
-            m_ActionViewConsole->setChecked(isVisible);
-        }
-    });
+    m_ActionSettings = edit->addAction(Studio::icon("settings"), tr("Settings"), Qt::CTRL | Qt::Key_Comma, this, &MainWindow::handleActionSettings);
+    auto view = menubar->addMenu(tr("&View"));
+    const auto addDock = [view](QDockWidget *dock, const QString &icon, QKeySequence shortcut) {
+        auto action = dock->toggleViewAction();
+        action->setIcon(Studio::icon(icon));
+        action->setShortcut(shortcut);
+        view->addAction(action);
+    };
+    addDock(m_DockProject, "folder", Qt::ALT | Qt::Key_1);
+    addDock(m_DockFiles, "list_alt", Qt::ALT | Qt::Key_2);
+    addDock(m_DockConsole, "terminal", Qt::ALT | Qt::Key_4);
     view->addSeparator();
-    m_ActionViewToolBar = view->addAction(tr("Sidebar"));
-    m_ActionViewToolBar->setCheckable(true);
-    connect(m_ActionViewToolBar, &QAction::toggled, m_MainToolBar, &QToolBar::setVisible);
-    connect(m_MainToolBar, &QToolBar::visibilityChanged, [this](bool isVisible) {
-        if (!(windowState() & Qt::WindowMinimized)) {
-            m_ActionViewToolBar->setChecked(isVisible);
-        }
-    });
-    auto project = menubar->addMenu(tr("Project"));
-    m_ActionBuild1 = project->addAction(tr("Build"), this, &MainWindow::handleActionBuild);
-    m_ActionBuild1->setEnabled(false);
+    view->addAction(m_MainToolBar->toggleViewAction());
+    auto project = menubar->addMenu(tr("&Project"));
+    m_ActionBuild = project->addAction(Studio::icon("build"), tr("Build"), Qt::CTRL | Qt::Key_B, this, &MainWindow::handleActionBuild);
+    m_ActionBuild->setEnabled(false);
     project->addSeparator();
-    m_ActionSign = project->addAction(tr("Sign / export"), this, &MainWindow::handleActionSign);
+    m_ActionSign = project->addAction(Studio::icon("signature"), tr("Sign / export"), this, &MainWindow::handleActionSign);
     m_ActionSign->setEnabled(false);
-    m_ActionInstall1 = project->addAction(tr("Install"), this, &MainWindow::handleActionInstall);
-    m_ActionInstall1->setEnabled(false);
+    m_ActionInstall = project->addAction(Studio::icon("android"), tr("Install"), this, &MainWindow::handleActionInstall);
+    m_ActionInstall->setEnabled(false);
     project->addSeparator();
     project->addAction(tr("Install framework"), this, &MainWindow::handleActionInstallFramework);
     project->addAction(tr("Framework cache..."), this, [this] {
         FrameworkDialog(apktoolMajor(), this).exec();
     });
-    auto help = menubar->addMenu(tr("Help"));
-    help->addAction(tr("About"), this, &MainWindow::handleActionAbout);
-    help->addAction(tr("Documentation"), this, &MainWindow::handleActionDocumentation);
-    help->addAction(tr("Check for tool updates..."), this, [this] {
+    auto help = menubar->addMenu(tr("&Help"));
+    help->addAction(Studio::icon("info"), tr("About"), this, &MainWindow::handleActionAbout);
+    help->addAction(Studio::icon("menu_book"), tr("Documentation"), this, &MainWindow::handleActionDocumentation);
+    help->addAction(Studio::icon("download"), tr("Check for tool updates..."), this, [this] {
         statusBar()->showMessage(tr("Checking for tool updates..."), 4000);
         m_ToolUpdates->check(m_UpdatedVersions, true);
     });
     help->addSeparator();
     auto feedback = help->addMenu(tr("Feedback"));
     feedback->addAction(tr("Say Thanks"), this, &MainWindow::handleActionSayThanks);
-    feedback->addAction(tr("Report Issues"), this, &MainWindow::handleActionReportIssues);
+    feedback->addAction(Studio::icon("bug_report"), tr("Report Issues"), this, &MainWindow::handleActionReportIssues);
     help->addAction(tr("Contribute"), this, &MainWindow::handleActionContribute);
+    buildToolBars(view);
     return menubar;
 }
 
 QDockWidget *MainWindow::buildProjectsDock()
 {
-    auto dock = new QDockWidget(tr("Projects"), this);
+    auto dock = new QDockWidget(tr("Project"), this);
     auto widget = new QWidget(this);
     auto layout = new QVBoxLayout(widget);
-    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(2);
-    
     m_SearchProjects = new QLineEdit(this);
+    widget->setObjectName("DockBody");
+    layout->setContentsMargins(6, 4, 6, 4);
+    m_SearchProjects->addAction(Studio::icon("search"), QLineEdit::LeadingPosition);
     m_SearchProjects->setPlaceholderText(tr("Search in project..."));
     m_SearchProjects->setClearButtonEnabled(true);
+    m_SearchProjects->setAccessibleName(m_SearchProjects->placeholderText());
     connect(m_SearchProjects, &QLineEdit::textChanged, this, &MainWindow::handleProjectsSearchChanged);
     layout->addWidget(m_SearchProjects);
     
     m_ProjectsTree = new QTreeWidget(this);
+    m_ProjectsTree->setUniformRowHeights(true);
+    m_ProjectsTree->setIndentation(14);
+    m_ProjectsTree->setAccessibleName(tr("Project files"));
     m_ProjectsTree->header()->hide();
     m_ProjectsTree->setContextMenuPolicy(Qt::CustomContextMenu);
     m_ProjectsTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -433,11 +372,10 @@ QDockWidget *MainWindow::buildProjectsDock()
     m_ProjectsTree->setSortingEnabled(false);
     connect(m_ProjectsTree, &QTreeWidget::currentItemChanged, this, &MainWindow::updateBuildActions);
     connect(m_ProjectsTree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::handleTreeContextMenu);
-    connect(m_ProjectsTree, &QTreeWidget::doubleClicked, this, &MainWindow::handleTreeDoubleClicked);
+    connect(m_ProjectsTree, &QTreeWidget::activated, this, &MainWindow::handleTreeActivated);
     connect(m_ProjectsTree->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::handleTreeSelectionChanged);
     layout->addWidget(m_ProjectsTree);
     
-    widget->setLayout(layout);
     dock->setObjectName("ProjectsDock");
     dock->setWidget(widget);
     return dock;
@@ -445,17 +383,13 @@ QDockWidget *MainWindow::buildProjectsDock()
 
 QStatusBar *MainWindow::buildStatusBar(const QMap<QString, QString> &versions)
 {
-    auto buildSeparator = [=] {
-        auto frame = new QFrame(this);
-        frame->setFrameStyle(QFrame::VLine);
-        frame->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Expanding);
-        return frame;
-    };
     auto statusbar = new QStatusBar(this);
-    statusbar->addPermanentWidget(new QLabel(tr("Java").append(": ").append(versions["java"]), this));
-    statusbar->addPermanentWidget(buildSeparator());
-    statusbar->addPermanentWidget(new QLabel(tr("Apktool").append(": ").append(versions["apktool"]), this));
-    statusbar->addPermanentWidget(buildSeparator());
+    statusbar->addWidget(m_StatusMessage = new QLabel(tr("Ready"), statusbar), 1);
+    m_StatusMessage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    statusbar->addPermanentWidget(m_StatusType = new QLabel(statusbar));
+    m_StatusCursor = Studio::button(m_ActionGoto, statusbar, true);
+    statusbar->addPermanentWidget(m_StatusCursor);
+    handleCursorPositionChanged();
     QString jadx = versions.value("jadx");
     QString hint;
     if (jadx.isEmpty() && !ProcessUtils::jadxExe().isEmpty()) {
@@ -469,34 +403,27 @@ QStatusBar *MainWindow::buildStatusBar(const QMap<QString, QString> &versions)
             jadx = tr("Unavailable");
             hint = tr("JADX failed its version check. Check the Java and JADX paths in Settings > Binaries.");
         }
-        m_EditConsole->setTextColor(QColor(COLOR_ERROR));
-        m_EditConsole->append(hint);
+        appendConsole(hint, QPalette::BrightText);
     }
-    auto jadxLabel = new QLabel(tr("JADX: %1").arg(jadx), this);
-    jadxLabel->setToolTip(hint);
-    statusbar->addPermanentWidget(jadxLabel);
-    statusbar->addPermanentWidget(buildSeparator());
-    statusbar->addPermanentWidget(new QLabel(tr("ADB").append(": ").append(versions["adb"]), this));
-    statusbar->addPermanentWidget(buildSeparator());
-    statusbar->addPermanentWidget(new QLabel(tr("Uber APK Signer").append(": ").append(versions["uas"]), this));
-    statusbar->addPermanentWidget(new QWidget(this), 1);
-    statusbar->addPermanentWidget(m_StatusCursor = new QLabel("0:0", this));
-    statusbar->addPermanentWidget(buildSeparator());
-    statusbar->addPermanentWidget(m_StatusMessage = new QLabel(tr("Ready!"), this));
-    statusbar->setContentsMargins(4, 4, 4, 4);
-    statusbar->setStyleSheet("QStatusBar::item { border: none; }");
+    auto versionsAction = new QAction(Studio::icon(hint.isEmpty() ? "tune" : "warning"), tr("Tools"), statusbar);
+    auto tools = Studio::button(versionsAction, statusbar, true);
+    tools->setToolTip(hint.isEmpty() ? tr("Tool versions and paths") : hint);
+    tools->setPopupMode(QToolButton::InstantPopup);
+    auto menu = new QMenu(tools);
+    auto version = [&](const QString &tool, const QString &value) {
+        menu->addAction(tool + "    " + (value.isEmpty() ? tr("Unavailable") : value),
+                        this, [this] { showSettings(1); });
+    };
+    version(tr("Java"), versions.value("java"));
+    version(tr("Apktool"), versions.value("apktool"));
+    version(tr("JADX"), jadx);
+    version(tr("ADB"), versions.value("adb"));
+    version(tr("Uber APK Signer"), versions.value("uas"));
+    menu->addSeparator();
+    menu->addAction(Studio::icon("settings"), tr("Configure tools..."), this, [this] { showSettings(1); });
+    tools->setMenu(menu);
+    statusbar->addPermanentWidget(tools);
     return statusbar;
-}
-
-bool MainWindow::eventFilter(QObject *obj, QEvent *event)
-{
-    // Sync toolbar menu action when toolbar is shown/hidden via context menu
-    if (obj == m_MainToolBar && m_ActionViewToolBar) {
-        if (event->type() == QEvent::Show || event->type() == QEvent::Hide) {
-            m_ActionViewToolBar->setChecked(m_MainToolBar->isVisible());
-        }
-    }
-    return QMainWindow::eventFilter(obj, event);
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
@@ -513,33 +440,34 @@ void MainWindow::closeEvent(QCloseEvent *event)
     if (!maximized) {
         settings.setValue("app_size", size());
     }
-    settings.setValue("dock_state", saveState());
+    settings.setValue("dock_state", saveState(1));
     QStringList files;
-    const int total = m_ModelOpenFiles->rowCount();
-    for (int i = 0; i < total; ++i) {
-        files << m_ModelOpenFiles->index(i, 0).data(Qt::UserRole + 1).toString();
+    for (int i = 0; i < m_TabEditors->count(); ++i) {
+        files << m_TabEditors->tabToolTip(i);
     }
-    settings.setValue("open_files", QVariant::fromValue(files));
+    settings.setValue("open_files", files);
+    settings.setValue("active_file", m_TabEditors->tabToolTip(m_TabEditors->currentIndex()));
     settings.sync();
+}
+
+static QString editorPath(QWidget *widget)
+{
+    if (auto edit = qobject_cast<SourceCodeEdit *>(widget)) {
+        return edit->filePath();
+    }
+    if (auto hex = qobject_cast<HexEdit *>(widget)) {
+        return hex->filePath();
+    }
+    if (auto image = qobject_cast<ImageViewerWidget *>(widget)) {
+        return image->filePath();
+    }
+    return {};
 }
 
 int MainWindow::findTabIndex(const QString &path)
 {
-    int total = m_TabEditors->count();
-    for (int i = 0; i < total; i++) {
-        QString path2;
-        auto widget = m_TabEditors->widget(i);
-        auto edit = dynamic_cast<SourceCodeEdit *>(widget);
-        auto hex = dynamic_cast<HexEdit *>(widget);
-        auto viewer = dynamic_cast<ImageViewerWidget *>(widget);
-        if (edit) {
-            path2 = edit->filePath();
-        } else if (hex) {
-            path2 = hex->filePath();
-        } else if (viewer) {
-            path2 = viewer->filePath();
-        }
-        if (QString::compare(path, path2) == 0) {
+    for (int i = 0; i < m_TabEditors->count(); ++i) {
+        if (editorPath(m_TabEditors->widget(i)) == path) {
             return i;
         }
     }
@@ -622,8 +550,8 @@ static bool canBuildProject(const QString &folder)
 void MainWindow::updateBuildActions()
 {
     const bool enabled = canBuildProject(activeProjectFolder());
-    m_ActionBuild1->setEnabled(enabled);
-    m_ActionBuild2->setEnabled(enabled);
+    m_ActionBuild->setEnabled(enabled);
+    updateWindowTitle();
 }
 
 int MainWindow::apktoolMajor() const
@@ -1046,19 +974,23 @@ void MainWindow::handleActionSettings()
 
 void MainWindow::showSettings(int page)
 {
-    const bool dark = QSettings().value("dark_theme").toBool();
     if ((new SettingsDialog(page, this))->exec() != QDialog::Accepted) {
         return;
     }
-    if (dark != QSettings().value("dark_theme").toBool()) {
-        QMessageBox box(QMessageBox::Information, tr("Theme"),
-            tr("Restart APK Studio to apply the new theme."), QMessageBox::Ok, this);
-        auto restart = box.addButton(tr("Restart"), QMessageBox::AcceptRole);
-        box.setDefaultButton(QMessageBox::Ok);
-        box.exec();
-        if (box.clickedButton() == restart && close()) {
-            QApplication::exit(CODE_RESTART);
-            return;
+    Studio::applyTheme(QSettings().value("dark_theme", Studio::dark()).toBool());
+    m_EditConsole->setFont(Studio::editorFont());
+    for (auto block = m_EditConsole->document()->begin(); block.isValid(); block = block.next()) {
+        if (block.userState() == QPalette::BrightText || block.userState() == QPalette::Link) {
+            QTextCursor cursor(block);
+            cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            QTextCharFormat format;
+            format.setForeground(palette().color(QPalette::ColorRole(block.userState())));
+            cursor.setCharFormat(format);
+        }
+    }
+    for (int i = 0; i < m_TabEditors->count(); ++i) {
+        if (auto editor = qobject_cast<SourceCodeEdit *>(m_TabEditors->widget(i))) {
+            editor->applyAppearance();
         }
     }
     refreshToolVersions();
@@ -1147,23 +1079,35 @@ void MainWindow::handleClipboardDataChanged()
     }
 }
 
+void MainWindow::appendConsole(const QString &text, QPalette::ColorRole role)
+{
+    QTextCursor cursor(m_EditConsole->document());
+    cursor.movePosition(QTextCursor::End);
+    QTextCharFormat format;
+    if (role != QPalette::Text) {
+        format.setForeground(palette().color(role));
+    }
+    if (!cursor.atStart()) {
+        cursor.insertBlock();
+    }
+    cursor.block().setUserState(role);
+    cursor.insertText(text, format);
+    m_EditConsole->setTextCursor(cursor);
+}
+
 void MainWindow::handleCommandFinished(const ProcessResult &result)
 {
-    if (!result.error.isEmpty()) {
-        m_EditConsole->setTextColor(QColor(COLOR_ERROR));
-        foreach (auto line, result.error) {
-            m_EditConsole->append(line);
-        }
+    if (result.code != 0) {
+        m_DockConsole->show();
     }
-    if (!result.output.isEmpty()) {
-        m_EditConsole->setTextColor(QColor(COLOR_OUTPUT));
-        foreach (auto line, result.output) {
-            m_EditConsole->append(line);
-        }
+    for (const auto &line : result.error) {
+        appendConsole(line, QPalette::BrightText);
     }
-    m_EditConsole->setTextColor(QColor(COLOR_CODE));
-    m_EditConsole->append(QString("Process exited with code %1.").arg(result.code));
-    m_EditConsole->append(QString());
+    for (const auto &line : result.output) {
+        appendConsole(line);
+    }
+    appendConsole(tr("Process exited with code %1.\n").arg(result.code),
+                  result.code == 0 ? QPalette::Link : QPalette::BrightText);
 }
 
 void MainWindow::handleCommandStarting(const QString &exe, const QStringList &args)
@@ -1177,19 +1121,19 @@ void MainWindow::handleCommandStarting(const QString &exe, const QStringList &ar
         }
         line.append(' ' + argument);
     }
-    m_EditConsole->setTextColor(QColor(COLOR_COMMAND));
-    m_EditConsole->append(line.trimmed());
+    appendConsole(line.trimmed(), QPalette::Link);
 }
 
 void MainWindow::handleCursorPositionChanged()
 {
-    auto edit = dynamic_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    auto edit = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    m_StatusCursor->setVisible(edit);
     if (edit) {
-        QTextCursor cursor = edit->textCursor();
-        const QString position = QString("%1:%2").arg(cursor.blockNumber() + 1).arg(cursor.positionInBlock() + 1);
-        m_StatusCursor->setText(position);
+        const auto cursor = edit->textCursor();
+        m_StatusCursor->setText(tr("Ln %1, Col %2").arg(cursor.blockNumber() + 1).arg(cursor.positionInBlock() + 1));
+        m_StatusType->setText(QFileInfo(edit->filePath()).suffix().toUpper() + "    UTF-8");
     } else {
-        m_StatusCursor->setText("0:0");
+        m_StatusType->clear();
     }
 }
 
@@ -1256,7 +1200,7 @@ void MainWindow::handleFilesSelectionChanged(const QItemSelection &selected, con
     if (sourceIndex.isValid() && sourceIndex.model() == m_ModelOpenFiles) {
         const QString path = m_ModelOpenFiles->data(sourceIndex, Qt::UserRole + 1).toString();
         if (!path.isEmpty()) {
-        m_TabEditors->setCurrentIndex(findTabIndex(path));
+            m_TabEditors->setCurrentIndex(findTabIndex(path));
         }
     }
 }
@@ -1279,29 +1223,22 @@ void MainWindow::filterProjectTreeItems(QTreeWidgetItem *item, const QString &fi
         return;
     }
     
-    bool visible = false;
-    QString itemText = item->text(0);
-    
-    // Check if this item matches the filter
-    if (filter.isEmpty() || itemText.contains(filter, Qt::CaseInsensitive)) {
-        visible = true;
+    const int expandedRole = Qt::UserRole + 3;
+    if (item->childCount() && !filter.isEmpty() && !item->data(0, expandedRole).isValid()) {
+        item->setData(0, expandedRole, item->isExpanded());
     }
-    
-    // Check children recursively
+    bool match = false;
     for (int i = 0; i < item->childCount(); ++i) {
-        QTreeWidgetItem *child = item->child(i);
+        auto child = item->child(i);
         filterProjectTreeItems(child, filter);
-        // If any child is visible, this item should be visible too
-        if (!child->isHidden()) {
-            visible = true;
-        }
+        match |= !child->isHidden();
     }
-    
-    item->setHidden(!visible);
-    
-    // Expand parent if this item is visible
-    if (visible && item->parent()) {
-        item->parent()->setExpanded(true);
+    item->setHidden(!match && !item->text(0).contains(filter, Qt::CaseInsensitive));
+    if (filter.isEmpty() && item->data(0, expandedRole).isValid()) {
+        item->setExpanded(item->data(0, expandedRole).toBool());
+        item->setData(0, expandedRole, QVariant());
+    } else if (match && !filter.isEmpty()) {
+        item->setExpanded(true);
     }
 }
 
@@ -1409,18 +1346,10 @@ void MainWindow::handleTabChanged(const int index)
 #ifdef QT_DEBUG
     qDebug() << "User changed current tab" << index;
 #endif
-    QString path;
     auto widget = m_TabEditors->currentWidget();
-    auto edit = dynamic_cast<SourceCodeEdit *>(widget);
-    auto hex = dynamic_cast<HexEdit *>(widget);
-    auto viewer = dynamic_cast<ImageViewerWidget *>(widget);
-    if (edit) {
-        path = edit->filePath();
-    } else if (hex) {
-        path = hex->filePath();
-    } else if (viewer) {
-        path = viewer->filePath();
-    }
+    auto edit = qobject_cast<SourceCodeEdit *>(widget);
+    auto hex = qobject_cast<HexEdit *>(widget);
+    const QString path = editorPath(widget);
     QSignalBlocker blocker(m_ListOpenFiles->selectionModel());
     for (int i = 0; i < m_ModelOpenFiles->rowCount(); ++i) {
         const auto source = m_ModelOpenFiles->index(i, 0);
@@ -1441,6 +1370,8 @@ void MainWindow::handleTabChanged(const int index)
     m_ActionSave->setEnabled(edit || hex);
     updateSaveAll();
     m_ActionGoto->setEnabled(edit);
+    updateFileLocation(path);
+    updateWindowTitle();
     const bool smali = edit && path.endsWith(".smali", Qt::CaseInsensitive);
     for (auto action : m_SmaliActions) {
         action->setEnabled(smali);
@@ -1555,13 +1486,13 @@ void MainWindow::handleTreeContextMenu(const QPoint &point)
         qDebug() << "Context menu requested for" << item->text(0) << "at" << point;
 #endif
         if (type == File) {
-            auto open = menu.addAction(tr("Open"));
+            auto open = menu.addAction(Studio::icon("file_open"), tr("Open"));
             connect(open, &QAction::triggered, [=] {
                 openFile(path);
             });
         }
 #ifdef Q_OS_WIN
-        auto openin = menu.addAction(tr("Open in Explorer"));
+        auto openin = menu.addAction(Studio::icon("folder_open"), tr("Open in Explorer"));
         connect(openin, &QAction::triggered, [=] {
             QStringList args;
             if (type == File) {
@@ -1571,7 +1502,7 @@ void MainWindow::handleTreeContextMenu(const QPoint &point)
             QProcess::startDetached("explorer.exe", args);
         });
 #elif defined(Q_OS_MACOS)
-        auto openin = menu.addAction(tr("Open in Finder"));
+        auto openin = menu.addAction(Studio::icon("folder_open"), tr("Open in Finder"));
         connect(openin, &QAction::triggered, [=] {
             QStringList args;
             args << "-e" << QString("tell application \"Finder\" to reveal POSIX file \"%1\"").arg(path);
@@ -1581,7 +1512,7 @@ void MainWindow::handleTreeContextMenu(const QPoint &point)
             QProcess::execute("/usr/bin/osascript", args);
         });
 #else
-        auto openin = menu.addAction(tr("Open in Files"));
+        auto openin = menu.addAction(Studio::icon("folder_open"), tr("Open in Files"));
         connect(openin, &QAction::triggered, [=] {
             QProcess::startDetached("xdg-open", QStringList() << path);
         });
@@ -1589,30 +1520,26 @@ void MainWindow::handleTreeContextMenu(const QPoint &point)
         menu.addSeparator();
         m_ProjectsTree->setCurrentItem(item);
         updateBuildActions();
-        menu.addAction(m_ActionBuild1);
+        menu.addAction(m_ActionBuild);
         if (!selectedApk().isEmpty()) {
             menu.addSeparator();
-            auto install = menu.addAction(tr("Install"));
-            connect(install, &QAction::triggered, this, &MainWindow::handleActionInstall);
-            auto sign = menu.addAction(tr("Sign / Export"));
-            connect(sign, &QAction::triggered, this, &MainWindow::handleActionSign);
+            menu.addAction(m_ActionInstall);
+            menu.addAction(m_ActionSign);
         }
         menu.addSeparator();
         if (type != File) {
-            auto refresh = menu.addAction(tr("Refresh"));
+            auto refresh = menu.addAction(Studio::icon("refresh"), tr("Refresh"));
             connect(refresh, &QAction::triggered, [=] {
                 reloadChildren(item);
                 updateBuildActions();
             });
         }
     } else {
-        auto apk = menu.addAction(tr("Open APK"));
-        connect(apk, &QAction::triggered, this, &MainWindow::handleActionApk);
-        auto folder = menu.addAction(tr("Open Folder"));
-        connect(folder, &QAction::triggered, this, &MainWindow::handleActionFolder);
+        menu.addAction(m_ActionApk);
+        menu.addAction(m_ActionFolder);
         menu.addSeparator();
     }
-    auto collapse = menu.addAction(tr("Collapse All"));
+    auto collapse = menu.addAction(Studio::icon("unfold_less"), tr("Collapse All"));
     if (m_ProjectsTree->topLevelItemCount() == 0) {
         collapse->setEnabled(false);
     } else {
@@ -1621,12 +1548,12 @@ void MainWindow::handleTreeContextMenu(const QPoint &point)
     menu.exec(m_ProjectsTree->mapToGlobal(point));
 }
 
-void MainWindow::handleTreeDoubleClicked(const QModelIndex &index)
+void MainWindow::handleTreeActivated(const QModelIndex &index)
 {
     const int type = index.data(Qt::UserRole + 1).toInt();
     const QString path = index.data(Qt::UserRole + 2).toString();
 #ifdef QT_DEBUG
-    qDebug() << "User double clicked" << path;
+    qDebug() << "User activated" << path;
 #endif
     switch (type) {
     case Project:
@@ -1643,8 +1570,7 @@ void MainWindow::handleTreeSelectionChanged(const QItemSelection &selected, cons
     Q_UNUSED(selected)
     Q_UNUSED(deselected)
     const bool apk = !selectedApk().isEmpty();
-    m_ActionInstall1->setEnabled(apk);
-    m_ActionInstall2->setEnabled(apk);
+    m_ActionInstall->setEnabled(apk);
     m_ActionSign->setEnabled(apk);
 }
 
@@ -1653,13 +1579,10 @@ void MainWindow::openFile(const QString &path)
 #ifdef QT_DEBUG
     qDebug() << "Opening" << path;
 #endif
-    const int total = m_ModelOpenFiles->rowCount();
-    for (int i = 0; i < total; ++i) {
-        const QModelIndex &index = m_ModelOpenFiles->index(i, 0);
-        if (QString::compare(index.data(Qt::UserRole + 1).toString(), path) == 0) {
-            m_TabEditors->setCurrentIndex(findTabIndex(path));
-            return;
-        }
+    if (auto editor = findTabWidget(path)) {
+        m_TabEditors->setCurrentWidget(editor);
+        editor->setFocus();
+        return;
     }
     const QFileInfo info(path);
     QWidget *widget = nullptr;
@@ -1704,17 +1627,32 @@ void MainWindow::openFile(const QString &path)
         QMessageBox::warning(this, tr("Open file"), tr("Could not open %1.").arg(path));
         return;
     }
-    const QIcon icon = m_FileIconProvider.icon(info);
+    const QIcon icon = Studio::fileIcon(info);
     auto item = new QStandardItem(icon, info.fileName());
     item->setData(path, Qt::UserRole + 1);
+    item->setToolTip(QDir::toNativeSeparators(path));
     
     QSignalBlocker blocker(m_ListOpenFiles->selectionModel());
     m_ModelOpenFiles->appendRow(item);
-    const int i = m_TabEditors->addTab(widget, icon, info.fileName());
+    const int i = m_TabEditors->addTab(widget, icon, info.fileName().replace("&", "&&"));
     m_TabEditors->setCurrentIndex(i);
     m_TabEditors->setTabToolTip(i, path);
     if (m_CentralStack->currentIndex() != 1) {
         m_CentralStack->setCurrentIndex(1);
+    }
+    widget->setFocus();
+    const auto markChanged = [this, widget, item, name = info.fileName()](bool modified) {
+        const int tab = m_TabEditors->indexOf(widget);
+        if (tab >= 0) {
+            QString title = modified ? name + " *" : name;
+            item->setText(title);
+            m_TabEditors->setTabText(tab, title.replace("&", "&&"));
+        }
+    };
+    if (auto edit = qobject_cast<SourceCodeEdit *>(widget)) {
+        connect(edit->document(), &QTextDocument::modificationChanged, this, markChanged);
+    } else if (auto hex = widget->findChild<QHexView *>()) {
+        connect(hex, &QHexView::modifiedChanged, this, markChanged);
     }
     m_ActionClose->setEnabled(true);
     m_ActionCloseAll->setEnabled(true);
@@ -1741,8 +1679,9 @@ void MainWindow::openFindReplaceDialog(QPlainTextEdit *edit, const bool replace)
     m_FindReplaceDialog->activateWindow();
 }
 
-void MainWindow::openProject(const QString &folder, const bool last)
+void MainWindow::openProject(const QString &path, const bool last)
 {
+    const QString folder = QFileInfo(path).absoluteFilePath();
     // Clear search boxes when opening a new project
     if (m_SearchFiles) {
         m_SearchFiles->clear();
@@ -1753,15 +1692,33 @@ void MainWindow::openProject(const QString &folder, const bool last)
     
     QSettings settings;
     settings.setValue("open_project", folder);
-    settings.sync();
-    QFileInfo info(folder);
-    QTreeWidgetItem *item = new QTreeWidgetItem;
-    item->setData(0, Qt::UserRole + 1, Project);
-    item->setData(0, Qt::UserRole + 2, folder);
-    item->setIcon(0, m_FileIconProvider.icon(info));
-    item->setText(0, info.fileName());
+    auto recent = settings.value("recent_projects").toStringList();
+    recent.removeAll(folder);
+    recent.prepend(folder);
+    settings.setValue("recent_projects", recent.mid(0, 6));
+    refreshRecent();
+    if (!last) {
+        m_DockProject->show();
+        m_DockProject->raise();
+    }
+    QTreeWidgetItem *item = nullptr;
+    for (int i = 0; i < m_ProjectsTree->topLevelItemCount(); ++i) {
+        if (m_ProjectsTree->topLevelItem(i)->data(0, Qt::UserRole + 2).toString() == folder) {
+            item = m_ProjectsTree->topLevelItem(i);
+            break;
+        }
+    }
+    if (!item) {
+        item = new QTreeWidgetItem;
+        item->setData(0, Qt::UserRole + 1, Project);
+        item->setData(0, Qt::UserRole + 2, folder);
+        item->setIcon(0, Studio::icon("deployed_code"));
+        item->setText(0, QFileInfo(folder).fileName());
+        item->setToolTip(0, QDir::toNativeSeparators(folder));
+        m_ProjectsTree->insertTopLevelItem(0, item);
+    }
     reloadChildren(item);
-    m_ProjectsTree->insertTopLevelItem(0, item);
+    m_ActionFindInFiles->setEnabled(true);
     m_ProjectsTree->expandItem(item);
     m_ProjectsTree->setCurrentItem(item);
     if (!canBuildProject(folder)) {
@@ -1775,6 +1732,9 @@ void MainWindow::openProject(const QString &folder, const bool last)
         if (QFile::exists(manifest)) {
             openFile(manifest);
         }
+    }
+    if (auto editor = m_TabEditors->currentWidget()) {
+        updateFileLocation(editorPath(editor));
     }
     updateWindowTitle();
 }
@@ -1796,7 +1756,7 @@ void MainWindow::reloadChildren(QTreeWidgetItem *item)
             QTreeWidgetItem *child = new QTreeWidgetItem(item);
             child->setData(0, Qt::UserRole + 1, info.isDir() ? Folder : File);
             child->setData(0, Qt::UserRole + 2, info.absoluteFilePath());
-            child->setIcon(0, m_FileIconProvider.icon(info));
+            child->setIcon(0, Studio::fileIcon(info));
             child->setText(0, info.fileName());
             const QString tooltip = QString("%1 - %2")
                     .arg(QDir::toNativeSeparators(info.filePath()))
@@ -1822,23 +1782,27 @@ bool MainWindow::saveTab(int i)
     return true;
 }
 
+void MainWindow::updateFileLocation(const QString &path)
+{
+    const auto project = path.isEmpty() ? QString() : projectForFile(path);
+    m_ActionReveal->setEnabled(!project.isEmpty());
+    QString trail = project.isEmpty() ? QFileInfo(path).fileName()
+        : QFileInfo(project).fileName() + '/' + QDir(project).relativeFilePath(path);
+    m_Breadcrumb->setText(trail.replace("/", "  \u203a  "));
+    m_Breadcrumb->setToolTip(QDir::toNativeSeparators(path));
+}
+
 void MainWindow::updateWindowTitle()
 {
-    QString title = tr("APK Studio by VPZ");
-    
-    // Get the first (most recent) project from the tree
-    if (m_ProjectsTree->topLevelItemCount() > 0) {
-        QTreeWidgetItem *firstProject = m_ProjectsTree->topLevelItem(0);
-        if (firstProject) {
-            QString projectFolder = firstProject->data(0, Qt::UserRole + 2).toString();
-            if (!projectFolder.isEmpty()) {
-                QFileInfo info(projectFolder);
-                title += tr(" - %1").arg(info.fileName());
-            }
-        }
+    QStringList title;
+    if (auto editor = m_TabEditors->currentWidget()) {
+        title << QFileInfo(editorPath(editor)).fileName();
     }
-    
-    setWindowTitle(title);
+    if (!activeProjectFolder().isEmpty()) {
+        title << QFileInfo(activeProjectFolder()).fileName();
+    }
+    title << tr("APK Studio");
+    setWindowTitle(title.join(" - "));
 }
 
 #ifdef Q_OS_LINUX

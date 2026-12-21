@@ -2,7 +2,6 @@
 #include <QDebug>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QIcon>
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -17,9 +16,6 @@ DeviceSelectionDialog::DeviceSelectionDialog(QWidget *parent)
     setWindowTitle(tr("Select device"));
     setMinimumSize(480, 240);
     resize(480, 240);
-#ifdef Q_OS_WIN
-    setWindowIcon(QIcon(":/icons/fugue/android.png"));
-#endif
 
     auto layout = new QVBoxLayout(this);
     
@@ -58,8 +54,8 @@ DeviceSelectionDialog::DeviceSelectionDialog(QWidget *parent)
     buttonLayout->addWidget(cancelButton);
     
     layout->addLayout(buttonLayout);
-    layout->setContentsMargins(4, 4, 4, 4);
-    layout->setSpacing(2);
+    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setSpacing(10);
 
     refreshDevices();
 }

@@ -39,7 +39,7 @@ ToolDownloadDialog::ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType>
     
     m_DetailLabel = new QLabel("", this);
     m_DetailLabel->setWordWrap(true);
-    m_DetailLabel->setStyleSheet("QLabel { color: gray; }");
+    m_DetailLabel->setProperty("secondary", true);
     layout->addWidget(m_DetailLabel);
     
     auto buttonLayout = new QHBoxLayout;

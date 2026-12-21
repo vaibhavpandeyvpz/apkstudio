@@ -2,8 +2,9 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
-#include <QLabel>
-#include <QPushButton>
+#include <QDesktopServices>
+#include <QToolButton>
+#include "studio.h"
 #include <QSettings>
 #include "binarysettingswidget.h"
 #include "processutils.h"
@@ -17,58 +18,35 @@ BinarySettingsWidget::BinarySettingsWidget(QWidget *parent)
 QLayout *BinarySettingsWidget::buildForm()
 {
     auto layout = new QFormLayout();
-    layout->addRow(tr("Java"), m_EditJavaExe = new QLineEdit(this));
-    QLabel* label;
-    QPushButton* button;
-    QHBoxLayout* child = new QHBoxLayout();
-    child->addWidget(button = new QPushButton(tr("Browse"), this));
-    connect(button, &QPushButton::pressed, this, &BinarySettingsWidget::handleBrowseJava);
-    child->addWidget(label = new QLabel(QString("<a href=\"https://www.oracle.com/technetwork/java/javase/downloads/index.html\">%1</a>").arg(tr("Get it here!")), this), 1);
-    label->setOpenExternalLinks(true);
-    label->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    label->setTextFormat(Qt::RichText);
-    layout->addRow("", child);
-    layout->addRow(tr("Java Heap (MBs)"), m_SpinJavaHeap = new QSpinBox(this));
-    m_SpinJavaHeap->setMinimum(10);
-    m_SpinJavaHeap->setMaximum(65535);
-    m_SpinJavaHeap->setSingleStep(1);
-    layout->addRow(tr("Apktool"), m_EditApktoolJar = new QLineEdit(this));
-    child = new QHBoxLayout();
-    child->addWidget(button = new QPushButton(tr("Browse"), this));
-    connect(button, &QPushButton::pressed, this, &BinarySettingsWidget::handleBrowseApktool);
-    child->addWidget(label = new QLabel(QString("<a href=\"https://github.com/iBotPeaches/Apktool/releases\">%1</a>").arg(tr("Get it here!")), this), 1);
-    label->setOpenExternalLinks(true);
-    label->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    label->setTextFormat(Qt::RichText);
-    layout->addRow("", child);
-    layout->addRow(tr("Use AAPT2 (Apktool 2)"), m_CheckAapt2 = new QCheckBox(this));
-    layout->addRow(tr("Jadx"), m_EditJadxExe = new QLineEdit(this));
-    child = new QHBoxLayout();
-    child->addWidget(button = new QPushButton(tr("Browse"), this));
-    connect(button, &QPushButton::pressed, this, &BinarySettingsWidget::handleBrowseJadx);
-    child->addWidget(label = new QLabel(QString("<a href=\"https://github.com/skylot/jadx/releases\">%1</a>").arg(tr("Get it here!")), this), 1);
-    label->setOpenExternalLinks(true);
-    label->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    label->setTextFormat(Qt::RichText);
-    layout->addRow("", child);
-    layout->addRow(tr("ADB"), m_EditAdbExe = new QLineEdit(this));
-    child = new QHBoxLayout();
-    child->addWidget(button = new QPushButton(tr("Browse"), this));
-    connect(button, &QPushButton::pressed, this, &BinarySettingsWidget::handleBrowseAdb);
-    child->addWidget(label = new QLabel(QString("<a href=\"https://developer.android.com/studio/releases/platform-tools\">%1</a>").arg(tr("Get it here!")), this), 1);
-    label->setOpenExternalLinks(true);
-    label->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    label->setTextFormat(Qt::RichText);
-    layout->addRow("", child);
-    layout->addRow(tr("Uber APK Signer"), m_EditUberApkSignerJar = new QLineEdit(this));
-    child = new QHBoxLayout();
-    child->addWidget(button = new QPushButton(tr("Browse"), this));
-    connect(button, &QPushButton::pressed, this, &BinarySettingsWidget::handleBrowseUberApkSigner);
-    child->addWidget(label = new QLabel(QString("<a href=\"https://github.com/patrickfav/uber-apk-signer/releases\">%1</a>").arg(tr("Get it here!")), this), 1);
-    label->setOpenExternalLinks(true);
-    label->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    label->setTextFormat(Qt::RichText);
-    layout->addRow("", child);
+    layout->setSpacing(10);
+    const auto tool = [this, layout](const QString &name, QLineEdit *&field, auto browse, const QString &link) {
+        auto row = new QHBoxLayout;
+        row->setSpacing(2);
+        field = new QLineEdit(this);
+        field->setAccessibleName(name);
+        row->addWidget(field, 1);
+        auto choose = new QAction(Studio::icon("folder_open"), tr("Browse for %1").arg(name), this);
+        connect(choose, &QAction::triggered, this, browse);
+        row->addWidget(Studio::button(choose, this));
+        auto download = new QAction(Studio::icon("open_in_new"), tr("Open %1 downloads in browser").arg(name), this);
+        connect(download, &QAction::triggered, this, [link] { QDesktopServices::openUrl(QUrl(link)); });
+        row->addWidget(Studio::button(download, this));
+        layout->addRow(name, row);
+    };
+    tool(tr("Java"), m_EditJavaExe, &BinarySettingsWidget::handleBrowseJava,
+         "https://www.oracle.com/technetwork/java/javase/downloads/index.html");
+    layout->addRow(tr("Java heap"), m_SpinJavaHeap = new QSpinBox(this));
+    m_SpinJavaHeap->setRange(10, 65535);
+    m_SpinJavaHeap->setSuffix(tr(" MB"));
+    tool(tr("Apktool"), m_EditApktoolJar, &BinarySettingsWidget::handleBrowseApktool,
+         "https://github.com/iBotPeaches/Apktool/releases");
+    layout->addRow(QString(), m_CheckAapt2 = new QCheckBox(tr("Use AAPT2 with Apktool 2"), this));
+    tool(tr("JADX"), m_EditJadxExe, &BinarySettingsWidget::handleBrowseJadx,
+         "https://github.com/skylot/jadx/releases");
+    tool(tr("ADB"), m_EditAdbExe, &BinarySettingsWidget::handleBrowseAdb,
+         "https://developer.android.com/studio/releases/platform-tools");
+    tool(tr("Uber APK Signer"), m_EditUberApkSignerJar, &BinarySettingsWidget::handleBrowseUberApkSigner,
+         "https://github.com/patrickfav/uber-apk-signer/releases");
     QSettings settings;
     layout->addRow(tr("Updates"), m_Updates = new QCheckBox(tr("Check daily for tool updates"), this));
     m_Updates->setChecked(settings.value("check_tool_updates", true).toBool());

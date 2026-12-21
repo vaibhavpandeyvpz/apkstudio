@@ -12,6 +12,7 @@
 #include <QTextBlock>
 #include "sourcecodeedit.h"
 #include "themedsyntaxhighlighter.h"
+#include "studio.h"
 
 #define TAB_STOP_WIDTH 4
 
@@ -19,28 +20,11 @@ SourceCodeEdit::SourceCodeEdit(QWidget *parent)
     : QPlainTextEdit(parent)
 {
     m_Sidebar = new SourceCodeSidebarWidget(this);
-    QSettings settings;
-    QFont font;
-#ifdef Q_OS_WIN
-    font.setFamily(settings.value("editor_font", "Courier New").toString());
-#elif defined(Q_OS_MACOS)
-    font.setFamily(settings.value("editor_font", "Monaco").toString());
-#else
-    font.setFamily(settings.value("editor_font", "Ubuntu Mono").toString());
-#endif
-    font.setFixedPitch(true);
-    font.setPointSize(settings.value("editor_font_size", 10).toInt());
-    font.setStyleHint(QFont::Monospace);
-    const bool whitespaces = settings.value("editor_whitespaces", false).toBool();
-    if (whitespaces) {
-        QTextOption options;
-        options.setFlags(QTextOption::ShowTabsAndSpaces);
-        document()->setDefaultTextOption(options);
-    }
+    applyAppearance();
     setCursorWidth(2);
     setFrameStyle(QFrame::NoFrame);
-    setFont(font);
     setTabChangesFocus(false);
+    setAcceptDrops(false);
     setWordWrapMode(QTextOption::NoWrap);
     connect(this, &QPlainTextEdit::cursorPositionChanged, this, &SourceCodeEdit::handleCursorPositionChanged);
     connect(this, &QPlainTextEdit::blockCountChanged, this, &SourceCodeEdit::handleBlockCountChanged);
@@ -85,7 +69,9 @@ void SourceCodeEdit::gotoLine(const int no)
 void SourceCodeEdit::handleBlockCountChanged(const int count)
 {
     Q_UNUSED(count)
-    setViewportMargins(m_Sidebar->sizeHint().width(), 0, 0, 0);
+    const int width = m_Sidebar->sizeHint().width();
+    setViewportMargins(width, 0, 0, 0);
+    m_Sidebar->setGeometry(0, 0, width, height());
 }
 
 void SourceCodeEdit::handleCursorPositionChanged()
@@ -93,8 +79,8 @@ void SourceCodeEdit::handleCursorPositionChanged()
     QList<QTextEdit::ExtraSelection> selections;
     if (!isReadOnly()) {
         QTextEdit::ExtraSelection selection;
-        static QColor highlight = palette().color(QPalette::Text);
-        highlight.setAlpha(25);
+        QColor highlight = palette().color(QPalette::Highlight);
+        highlight.setAlpha(110);
         selection.format.setBackground(highlight);
         selection.format.setProperty(QTextCharFormat::FullWidthSelection, true);
         selection.cursor = textCursor();
@@ -335,32 +321,48 @@ bool SourceCodeEdit::open(const QString &path)
     m_Crlf = bytes.contains("\r\n");
     m_Utf8Bom = bytes.startsWith("\xef\xbb\xbf");
     setPlainText(QString::fromUtf8(bytes));
-    const bool dark = QSettings().value("dark_theme", false).toBool();
-    new ThemedSyntaxHighlighter(
-        ThemedSyntaxHighlighter::theme(dark ? "dark" : "light"),
-        ThemedSyntaxHighlighter::definitions(QFileInfo(path).suffix().toLower()),
-        document());
     m_FilePath = path;
+    setAccessibleName(QFileInfo(path).fileName());
+    applyAppearance();
     if (path.endsWith(".smali", Qt::CaseInsensitive)) {
         setupSmali();
     }
     return true;
 }
 
+void SourceCodeEdit::applyAppearance()
+{
+    setFont(Studio::editorFont());
+    setTabStopDistance(TAB_STOP_WIDTH * fontMetrics().horizontalAdvance(' '));
+    auto options = document()->defaultTextOption();
+    options.setFlags(options.flags().setFlag(QTextOption::ShowTabsAndSpaces,
+                     QSettings().value("editor_whitespaces", false).toBool()));
+    document()->setDefaultTextOption(options);
+    if (!m_FilePath.isEmpty()) {
+        delete m_Highlighter;
+        m_Highlighter = new ThemedSyntaxHighlighter(
+            ThemedSyntaxHighlighter::theme(Studio::dark() ? "dark" : "light"),
+            ThemedSyntaxHighlighter::definitions(QFileInfo(m_FilePath).suffix().toLower()), document());
+    }
+    handleBlockCountChanged(blockCount());
+    handleCursorPositionChanged();
+    m_Sidebar->update();
+}
+
 void SourceCodeEdit::paintEvent(QPaintEvent *event)
 {
+    QPlainTextEdit::paintEvent(event);
     QPainter line(viewport());
     const int offset = static_cast<int>((fontMetrics().horizontalAdvance('8') * 80)
                                         + contentOffset().x()
                                         + document()->documentMargin());
     QPen pen = line.pen();
-    static QColor eol = palette().color(QPalette::Text);
+    QColor eol = palette().color(QPalette::Text);
     eol.setAlpha(50);
     pen.setColor(eol);
     pen.setStyle(Qt::DotLine);
     line.setPen(pen);
     line.drawLine(offset, 0, offset, viewport()->height());
-    QPlainTextEdit::paintEvent(event);
 }
 
 void SourceCodeEdit::resizeEvent(QResizeEvent *event)
@@ -434,7 +436,7 @@ void SourceCodeEdit::analyzeSmali()
         mark.cursor.setPosition(block.position() + match.matchStart);
         mark.cursor.setPosition(mark.cursor.position() + match.matchLength, QTextCursor::KeepAnchor);
         mark.format.setUnderlineStyle(QTextCharFormat::SpellCheckUnderline);
-        mark.format.setUnderlineColor(QColor(Qt::red));
+        mark.format.setUnderlineColor(Studio::error());
         mark.format.setToolTip(problem.message);
         m_Underlines.append(mark);
     }
@@ -531,12 +533,10 @@ void SourceCodeSidebarWidget::paintEvent(QPaintEvent *e)
                 font.setWeight(QFont::Bold);
             } else {
                 font.setWeight(QFont::Normal);
-                painter.setPen(palette().color(QPalette::Text));
+                painter.setPen(Studio::muted());
             }
             painter.setFont(font);
             painter.drawText(box.left(), box.top(), box.width(), box.height(), Qt::AlignRight, QString::number(i + 1).append(' '));
-            painter.setPen(palette().color(QPalette::Highlight));
-            painter.drawLine(full.topRight(), full.bottomRight());
         }
         block = block.next();
         top = bottom;

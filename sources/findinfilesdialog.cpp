@@ -1,6 +1,4 @@
 #include <QApplication>
-#include <QBrush>
-#include <QColor>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -8,23 +6,21 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
-#include <QIcon>
 #include <QListWidgetItem>
 #include <QMap>
 #include <QMessageBox>
-#include <QPalette>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QSizePolicy>
 #include <QStringConverter>
 #include <QTextBlock>
-#include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextStream>
 #include <QVBoxLayout>
 #include "findinfilesdialog.h"
 #include "mainwindow.h"
+#include "studio.h"
 #include "sourcecodeedit.h"
 #include "searchpattern.h"
 
@@ -34,11 +30,6 @@ FindInFilesDialog::FindInFilesDialog(MainWindow *parent)
     setWindowTitle(tr("Find in Files"));
     setMinimumSize(512, 384);
     resize(640, 480);
-    
-#ifdef Q_OS_WIN
-    setWindowIcon(QIcon(":/icons/fugue/binocular.png"));
-#endif
-    
     buildUI();
 }
 
@@ -52,6 +43,7 @@ void FindInFilesDialog::buildUI()
     auto searchLayout = new QHBoxLayout;
     searchLayout->addWidget(new QLabel(tr("Search:"), this));
     m_EditSearch = new QLineEdit(this);
+    m_EditSearch->setAccessibleName(tr("Search in files"));
     m_EditSearch->setPlaceholderText(tr("Enter search term..."));
     searchLayout->addWidget(m_EditSearch);
     
@@ -218,9 +210,7 @@ void FindInFilesDialog::updateResults()
         QFont headerFont = headerItem->font();
         headerFont.setBold(true);
         headerItem->setFont(headerFont);
-        // Use palette color that adapts to theme (AlternateBase for light gray in light mode, dark gray in dark mode)
-        headerItem->setBackground(QBrush(palette().color(QPalette::AlternateBase)));
-        headerItem->setForeground(QBrush(palette().color(QPalette::Text)));
+        headerItem->setIcon(Studio::fileIcon(QFileInfo(filePath)));
         m_ResultsList->addItem(headerItem);
         
         // Match items
@@ -231,12 +221,6 @@ void FindInFilesDialog::updateResults()
             }
             auto item = new QListWidgetItem(displayText);
             item->setData(Qt::UserRole, QVariant::fromValue<SearchMatch>(match));
-            // Use neutral styling - Base background and Text foreground, normal font weight
-            item->setBackground(QBrush(palette().color(QPalette::Base)));
-            item->setForeground(QBrush(palette().color(QPalette::Text)));
-            QFont itemFont = item->font();
-            itemFont.setBold(false);
-            item->setFont(itemFont);
             m_ResultsList->addItem(item);
         }
     }

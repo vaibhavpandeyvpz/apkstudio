@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Find Qt6
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Widgets Svg)
 
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
@@ -83,6 +83,7 @@ set(SOURCES
     sources/keystoregeneratedialog.cpp
     sources/keystoregenerateworker.cpp
     sources/mainwindow.cpp
+    sources/workspace.cpp
     sources/processutils.cpp
     sources/settingsdialog.cpp
     sources/signingconfigdialog.cpp
@@ -90,6 +91,7 @@ set(SOURCES
     sources/smalinavigation.cpp
     sources/smalinavigationdialog.cpp
     sources/sourcecodeedit.cpp
+    sources/studio.cpp
     sources/splashwindow.cpp
     sources/themedsyntaxhighlighter.cpp
     sources/tooldownloaddialog.cpp
@@ -128,6 +130,7 @@ set(HEADERS
     sources/smalinavigation.h
     sources/smalinavigationdialog.h
     sources/sourcecodeedit.h
+    sources/studio.h
     sources/splashwindow.h
     sources/themedsyntaxhighlighter.h
     sources/tooldownloaddialog.h
@@ -166,6 +169,7 @@ target_link_libraries(ApkStudioCore PUBLIC
     Qt6::Gui
     Qt6::Network
     Qt6::Widgets
+    Qt6::Svg
     QHexView
 )
 

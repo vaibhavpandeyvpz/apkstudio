@@ -54,13 +54,31 @@ Please head over to [Releases](https://github.com/vaibhavpandeyvpz/apkstudio/rel
 
 **Tip:** You can open APK files directly from your file system by right-clicking an `.apk` file, selecting "Open with" → "Choose an app on your PC" (or "Choose another app"), then browsing to the APK Studio executable. Alternatively, you can pass the APK file path as a command-line argument. The decompile dialog will automatically open with the selected file.
 
+### Workspace
+
+Drop an APK, a folder or a file into the window. The welcome screen lists up to six recent projects. Use the left toolbar or **View** to toggle panels. Drag editor tabs to reorder them. An asterisk marks unsaved changes.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+P | Open a file by name or path, including files hidden by the project filter |
+| Ctrl+Shift+P | Search available commands |
+| Ctrl+Shift+F | Find text across the selected project |
+| Ctrl+G | Go to a line in the active editor |
+| Ctrl+B | Build the selected project |
+| Alt+1 / Alt+2 / Alt+4 | Toggle Project, Open files or Console |
+| Ctrl+, | Open Settings |
+
+On macOS use Command in place of Ctrl. In Quick open, type `>` to switch to commands. Use the arrow keys and Enter to choose a result, or Esc to cancel.
+
+Use **Settings → Appearance** to change the theme, font or whitespace display while files are open. Select **Tools** in the status bar to check versions or configure paths.
+
 ### Opening a decompiled folder
 
-Use **File → Open → Folder** (Ctrl+O on Windows) to browse and edit a directory and its subfolders. To rebuild an Apktool project, select the root folder containing `apktool.yml`, or choose **File → Open → Apktool project** and select that file. Build is disabled for folders without `apktool.yml`.
+Use **File → Open folder** (Ctrl+O on Windows) to browse and edit a directory and its subfolders. To rebuild an Apktool project, select the root folder containing `apktool.yml`, or choose **File → Open Apktool project** and select that file. Build is disabled for folders without `apktool.yml`.
 
 ### Navigating Smali
 
-Open a `.smali` file and use the **Edit** menu or right-click in the editor.
+Open a `.smali` file and use **Navigate** or right-click in the editor. Completion is also available under **Edit**.
 
 | Command | Shortcut | What it does |
 | --- | --- | --- |
@@ -105,7 +123,7 @@ In **Settings → Binaries**, select the Java executable, or leave the field bla
 #### Requirements
 
 - **CMake** 3.16 or higher
-- **Qt6** 6.10.1 or higher (Core, Gui, Network, Widgets components)
+- **Qt6** 6.10.1 or higher (Core, Gui, Network, Svg, Widgets components)
 - **C++17** compatible compiler
 - **Git** (for version information)
 
@@ -162,8 +180,7 @@ The project uses GitHub Actions for automated builds on Windows, Linux, and macO
 - [skylot](https://github.com/skylot) for [jadx](https://github.com/skylot/jadx)
 - [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy) team for [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy) and [linuxdeploy-plugin-qt](https://github.com/linuxdeploy/linuxdeploy-plugin-qt)
 - [Antonio Davide](https://github.com/Dax89) for [QHexView](https://github.com/Dax89/QHexView)
-- [p.yusukekamiyamane](https://p.yusukekamiyamane.com/) for [Fugue](https://p.yusukekamiyamane.com/) icons
-- [Icons8](https://icons8.com/) for various icons
+- [Material Symbols](https://developers.google.com/fonts/docs/material_symbols) for interface icons, bundled under the [Apache License 2.0](resources/material/LICENSE)
 - [Surendrajat](https://github.com/Surendrajat) for maintaining project while I couldn't
 
 **Note**: If you encounter any problems, make sure to check **Console** output at the bottom of the IDE to get the output of command which was actually executed by program. Report any issues related to APK Studio [here](https://github.com/vaibhavpandeyvpz/apkstudio/issues) on Github. Please note, an issue with [apktool](http://ibotpeaches.github.io/Apktool/) is not an issue with **APK Studio**. Please verify the context of issue before opening a ticket.

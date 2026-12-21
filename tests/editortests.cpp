@@ -20,6 +20,7 @@
 #include "findinfilesdialog.h"
 #include "hexedit.h"
 #include "mainwindow.h"
+#include "studio.h"
 #include "sourcecodeedit.h"
 
 class EditorTests : public QObject
@@ -52,6 +53,7 @@ private slots:
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, temp.path());
         QVERIFY(QSettings().fileName().startsWith(temp.path()));
+        Studio::initialize();
     }
 
     void init()
@@ -409,11 +411,9 @@ private slots:
         QPlainTextEdit edit("a1 a2");
         FindReplaceDialog dialog(true);
         dialog.setTextEdit(&edit);
-        for (auto box : dialog.findChildren<QCheckBox *>()) {
-            if (box->text().contains("Regexp")) {
-                box->setChecked(true);
-            }
-        }
+        auto regexp = dialog.findChild<QCheckBox *>("RegularExpression");
+        QVERIFY(regexp);
+        regexp->setChecked(true);
         auto field = dialog.findChild<QLineEdit *>();
         field->setText("a\\d");
         QVERIFY(QMetaObject::invokeMethod(&dialog, "handleFind"));
@@ -616,6 +616,97 @@ private slots:
         QCOMPARE(edit.toPlainText(), "two\none\nthree");
         QTest::keyClick(&edit, Qt::Key_Up, modifiers);
         QCOMPARE(edit.toPlainText(), "two\nthree\none");
+    }
+
+    void workspaceNavigation()
+    {
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+        QVERIFY(QDir(project.path()).mkdir("src"));
+        const QString path = project.filePath("src/Main.smali");
+        writeFile(path, ".class public LMain;\n");
+        writeFile(project.filePath("apktool.yml"), "version: 3\n");
+        MainWindow window({});
+        window.show();
+        auto rail = window.findChild<QToolBar *>("ToolWindows");
+        auto top = window.findChild<QToolBar *>("MainToolbar");
+        auto panel = window.findChild<QDockWidget *>("ProjectsDock");
+        auto tree = panel->findChild<QTreeWidget *>();
+        auto filter = panel->findChild<QLineEdit *>();
+        auto recent = window.findChild<QListWidget *>("Recent");
+        QVERIFY(rail && top && tree && filter && recent);
+        QVERIFY(panel->isHidden());
+        QVERIFY(rail->actions().contains(panel->toggleViewAction()));
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, project.path())));
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, project.path())));
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        QCOMPARE(recent->count(), 1);
+        QVERIFY(!panel->isHidden());
+        auto src = tree->topLevelItem(0)->child(0);
+        QVERIFY(!src->isExpanded());
+        filter->setText("Main");
+        QVERIFY(src->isExpanded());
+        filter->clear();
+        QVERIFY(!src->isExpanded());
+        filter->setText("apktool");
+        QVERIFY(src->isHidden());
+
+        // Quick open searches the full project, independent of the tree filter.
+        auto picker = top->findChild<QToolButton *>("QuickAccess");
+        QVERIFY(picker);
+        QVERIFY(!picker->accessibleName().isEmpty());
+        QCOMPARE(picker->defaultAction()->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_P));
+        const auto choose = [](const QString &text) {
+            QTimer::singleShot(0, qApp, [text] {
+                auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                auto query = dialog->findChild<QLineEdit *>();
+                query->setText(text);
+                if (!dialog->findChild<QTreeWidget *>()->currentItem()) {
+                    dialog->reject();
+                    QFAIL("Expected a matching entry");
+                }
+                QTest::keyClick(query, Qt::Key_Return);
+            });
+        };
+        choose("src/main");
+        picker->click();
+        QVERIFY(window.findTabWidget(path));
+        choose("> reveal in project");
+        picker->click();
+        QVERIFY(filter->text().isEmpty());
+        QCOMPARE(tree->currentItem()->text(0), QString("Main.smali"));
+        QVERIFY(src->isExpanded());
+    }
+
+    void liveAppearanceKeepsEdits()
+    {
+        auto path = temp.filePath("theme.xml");
+        writeFile(path, "<root/>");
+        MainWindow window({});
+        window.openFile(path);
+        auto editor = qobject_cast<SourceCodeEdit *>(window.findTabWidget(path));
+        auto tabs = window.findChild<QTabWidget *>("Editors");
+        QVERIFY(editor && tabs);
+        editor->insertPlainText(" ");
+        const int pos = editor->textCursor().position();
+        QVERIFY(tabs->tabText(0).endsWith('*'));
+        const auto icon = tabs->tabIcon(0);
+        QVERIFY(!icon.pixmap(20).isNull());
+        const bool dark = Studio::dark();
+        const auto before = icon.pixmap(20).toImage();
+        QSettings().setValue("editor_font_size", 14);
+        Studio::applyTheme(!dark);
+        editor->applyAppearance();
+        QVERIFY(before != icon.pixmap(20).toImage());
+        QCOMPARE(editor->font().pointSize(), 14);
+        QCOMPARE(editor->textCursor().position(), pos);
+        QVERIFY(editor->document()->isModified());
+        QCOMPARE(editor->toPlainText(), QString(" <root/>"));
+        editor->undo();
+        QCOMPARE(editor->toPlainText(), QString("<root/>"));
+        QCOMPARE(tabs->tabText(0), QString("theme.xml"));
+        Studio::applyTheme(dark);
     }
 
     void editorNavigation()

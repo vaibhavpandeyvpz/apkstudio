@@ -1,4 +1,5 @@
 #include <QHBoxLayout>
+#include "studio.h"
 #include "settingsdialog.h"
 
 SettingsDialog::SettingsDialog(const int page, QWidget *parent)
@@ -7,13 +8,10 @@ SettingsDialog::SettingsDialog(const int page, QWidget *parent)
     auto layout = new QVBoxLayout(this);
     layout->addLayout(buildForm());
     layout->addWidget(buildButtonBox());
-    layout->setContentsMargins(4, 4, 4, 4);
-    layout->setSpacing(2);
+    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setSpacing(10);
     setAttribute(Qt::WA_DeleteOnClose);
-    setMinimumSize(320, 240);
-#ifdef Q_OS_WIN
-    setWindowIcon(QIcon(":/icons/fugue/gear.png"));
-#endif
+    resize(760, 430);
     setWindowTitle(tr("Settings"));
     if (page != 0) {
         m_OptionsList->setCurrentRow(page);
@@ -35,9 +33,13 @@ QLayout *SettingsDialog::buildForm()
 {
     auto layout = new QHBoxLayout;
     layout->addWidget(m_OptionsList = new QListWidget(this), 1);
-    m_OptionsList->addItem(new QListWidgetItem(QIcon(":/icons/fugue/color.png"), tr("Appearance")));
-    m_OptionsList->addItem(new QListWidgetItem(QIcon(":/icons/fugue/application-terminal.png"), tr("Binaries")));
-    m_OptionsList->addItem(new QListWidgetItem(QIcon(":/icons/fugue/edit-signiture.png"), tr("Signing")));
+    m_OptionsList->setObjectName("SettingsNav");
+    m_OptionsList->setAccessibleName(tr("Settings categories"));
+    m_OptionsList->setIconSize(QSize(18, 18));
+    m_OptionsList->setMinimumWidth(160);
+    m_OptionsList->addItem(new QListWidgetItem(Studio::icon("palette"), tr("Appearance")));
+    m_OptionsList->addItem(new QListWidgetItem(Studio::icon("terminal"), tr("Binaries")));
+    m_OptionsList->addItem(new QListWidgetItem(Studio::icon("signature"), tr("Signing")));
     m_OptionsList->setCurrentRow(0);
     layout->addWidget(m_WidgetStack = new QStackedWidget(this), 3);
     m_WidgetStack->addWidget(m_AppearanceSettingsWidget = new AppearanceSettingsWidget(this));

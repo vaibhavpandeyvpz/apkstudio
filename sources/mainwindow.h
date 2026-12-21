@@ -2,7 +2,8 @@
 #define MAINWINDOW_H
 
 #include <QDockWidget>
-#include <QFileIconProvider>
+#include <QListWidget>
+#include <QToolButton>
 #include <QLabel>
 #include <QListView>
 #include <QMainWindow>
@@ -37,10 +38,17 @@ public:
     QWidget* findTabWidget(const QString& path);
 protected:
     void closeEvent(QCloseEvent *event);
-    bool eventFilter(QObject *obj, QEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
 private:
-    QAction *m_ActionBuild1;
-    QAction *m_ActionBuild2;
+    QAction *m_ActionApk;
+    QAction *m_ActionFolder;
+    QAction *m_ActionFile;
+    QAction *m_ActionQuickOpen;
+    QAction *m_ActionCommands;
+    QAction *m_ActionSettings;
+    QAction *m_ActionReveal;
+    QAction *m_ActionBuild;
     QAction *m_ActionClose;
     QAction *m_ActionCloseAll;
     QAction *m_ActionCopy;
@@ -51,8 +59,7 @@ private:
     QList<QAction *> m_SmaliActions;
     QAction *m_ActionBack;
     QList<QTextCursor> m_JumpHistory;
-    QAction *m_ActionInstall1;
-    QAction *m_ActionInstall2;
+    QAction *m_ActionInstall;
     QAction *m_ActionPaste;
     QAction *m_ActionRedo;
     QAction *m_ActionReplace;
@@ -60,17 +67,14 @@ private:
     QAction *m_ActionSaveAll;
     QAction *m_ActionSign;
     QAction *m_ActionUndo;
-    QAction *m_ActionViewProject;
-    QAction *m_ActionViewFiles;
-    QAction *m_ActionViewConsole;
-    QAction *m_ActionViewToolBar = nullptr;
+    QListWidget *m_Recent;
+    QWidget *m_RecentPanel;
     QStackedWidget *m_CentralStack;
     QDockWidget *m_DockProject;
     QDockWidget *m_DockFiles;
     QDockWidget *m_DockConsole;
     QTextEdit *m_EditConsole;
     QList<QMetaObject::Connection> m_EditorConnections;
-    QFileIconProvider m_FileIconProvider;
     FindReplaceDialog *m_FindReplaceDialog;
     class FindInFilesDialog *m_FindInFilesDialog;
     QLineEdit *m_SearchFiles;
@@ -81,7 +85,9 @@ private:
     QSortFilterProxyModel *m_FilesProxyModel;
     QProgressDialog *m_ProgressDialog;
     QTreeWidget *m_ProjectsTree;
-    QLabel *m_StatusCursor;
+    QLabel *m_Breadcrumb;
+    QToolButton *m_StatusCursor;
+    QLabel *m_StatusType;
     QLabel *m_StatusMessage;
     QTabWidget *m_TabEditors;
     QMap<QString, QString> m_UpdatedVersions;
@@ -90,7 +96,13 @@ private:
     QWidget *buildCentralWidget();
     QDockWidget *buildConsoleDock();
     QDockWidget *buildFilesDock();
-    QToolBar *buildMainToolBar();
+    void buildToolBars(QMenu *view);
+    QWidget *buildWelcome();
+    void refreshRecent();
+    void revealFile();
+    void updateFileLocation(const QString &path);
+    void quickOpen(bool commands);
+    void appendConsole(const QString &text, QPalette::ColorRole role = QPalette::Text);
     QMenuBar *buildMenuBar();
     QDockWidget *buildProjectsDock();
     QStatusBar *buildStatusBar(const QMap<QString, QString> &versions);
@@ -155,10 +167,10 @@ private slots:
     void handleFilesSearchChanged(const QString &text);
     void handleProjectsSearchChanged(const QString &text);
     void handleTreeContextMenu(const QPoint &point);
-    void handleTreeDoubleClicked(const QModelIndex &index);
+    void handleTreeActivated(const QModelIndex &index);
     void handleTreeSelectionChanged(const QItemSelection &selected, const QItemSelection &deselected);
     void openFindReplaceDialog(QPlainTextEdit *edit, const bool replace);
-    void openProject(const QString &folder, const bool last = false);
+    void openProject(const QString &path, const bool last = false);
     void reloadChildren(QTreeWidgetItem *item);
     void filterProjectTreeItems(QTreeWidgetItem *item, const QString &filter);
     void updateWindowTitle();

@@ -13,10 +13,8 @@ ApkDecompileDialog::ApkDecompileDialog(const QString &apk, QWidget *parent)
     auto layout = new QVBoxLayout(this);
     layout->addLayout(buildForm(apk));
     layout->addWidget(buildButtonBox());
-    setMinimumWidth(500);
-#ifdef Q_OS_WIN
-    setWindowIcon(QIcon(":/icons/fugue/android.png"));
-#endif
+    layout->setContentsMargins(18, 18, 18, 18);
+    setMinimumWidth(610);
     setWindowTitle(tr("Open APK"));
 }
 
@@ -42,6 +40,7 @@ QWidget *ApkDecompileDialog::buildButtonBox()
 QLayout *ApkDecompileDialog::buildForm(const QString &apk)
 {
     auto layout = new QFormLayout();
+    layout->setSpacing(10);
     layout->addRow(tr("APK"), m_EditApk = new QLineEdit(apk, this));
     m_EditApk->setReadOnly(true);
     auto output = new QHBoxLayout();
@@ -49,7 +48,8 @@ QLayout *ApkDecompileDialog::buildForm(const QString &apk)
     auto button = new QPushButton(tr("Browse"), this);
     connect(button, &QPushButton::clicked, this, &ApkDecompileDialog::handleBrowseFolder);
     output->addWidget(button);
-    layout->addRow(tr("Output"), output);
+    m_EditFolder->setAccessibleName(tr("Output folder"));
+    layout->addRow(tr("Output folder"), output);
 
     auto decode = new QHBoxLayout();
     decode->addWidget(m_CheckSmali = new QCheckBox(tr("Smali"), this));
@@ -58,8 +58,8 @@ QLayout *ApkDecompileDialog::buildForm(const QString &apk)
     m_CheckSmali->setChecked(true);
     m_CheckResources->setChecked(true);
     layout->addRow(tr("Decode"), decode);
-    layout->addRow(tr("Framework tag (optional)"), m_EditFrameworkTag = new QLineEdit(this));
-    m_EditFrameworkTag->setPlaceholderText(tr("e.g., hero, desire, samsung"));
+    layout->addRow(tr("Framework tag"), m_EditFrameworkTag = new QLineEdit(this));
+    m_EditFrameworkTag->setPlaceholderText(tr("Optional"));
     m_EditFrameworkTag->setToolTip(tr("Specify a framework tag if you installed frameworks with a tag. Leave empty to use default framework."));
     layout->addRow(tr("Apktool arguments"), m_EditExtraArguments = new QLineEdit(this));
     m_EditExtraArguments->setPlaceholderText(tr("e.g., --no-debug-info --no-assets"));
@@ -76,8 +76,15 @@ QLayout *ApkDecompileDialog::buildForm(const QString &apk)
         field->setEnabled(false);
         connect(m_CheckJava, &QCheckBox::toggled, field, &QWidget::setEnabled);
     }
-    layout->addRow(tr("Version control"), m_CheckSnapshot = new QCheckBox(tr("Create a local Git repo and initial commit"), this));
+    layout->addRow(tr("Version control"), m_CheckSnapshot = new QCheckBox(tr("Create a Git repository with an initial commit"), this));
     m_CheckSnapshot->setToolTip(tr("Requires Git and a new output folder. Excludes build and dist."));
+    layout->setRowVisible(options, false);
+    layout->setRowVisible(m_EditJadxArguments, false);
+    connect(m_CheckJava, &QCheckBox::toggled, this, [this, layout, options](bool on) {
+        layout->setRowVisible(options, on);
+        layout->setRowVisible(m_EditJadxArguments, on);
+        adjustSize();
+    });
     const auto checkOutput = [this] {
         const bool available = !folder().trimmed().isEmpty() && !QFileInfo::exists(folder());
         m_CheckSnapshot->setEnabled(available);

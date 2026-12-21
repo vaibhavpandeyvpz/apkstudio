@@ -1,6 +1,5 @@
 #include <QFormLayout>
 #include <QGroupBox>
-#include <QIcon>
 #include <QMainWindow>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -14,13 +13,9 @@ FindReplaceDialog::FindReplaceDialog(const bool replace, QWidget *parent)
     auto layout = new QVBoxLayout(this);
     layout->addLayout(buildForm(replace));
     layout->addWidget(buildButtonBox(replace));
-    layout->setContentsMargins(4, 4, 4, 4);
-    layout->setSpacing(2);
-    setMinimumSize(QSize(320, 192));
-    setMaximumSize(QSize(480, 320));
-#ifdef Q_OS_WIN
-    setWindowIcon(QIcon(replace ? ":/icons/fugue/edit-replace.png" : ":/icons/fugue/binocular.png"));
-#endif
+    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setSpacing(10);
+    setMinimumSize(420, 192);
     setWindowTitle(tr(replace ? "Find & Replace" : "Find"));
     m_EditFind->setFocus();
     m_RadioDown->setChecked(true);
@@ -30,10 +25,11 @@ QWidget *FindReplaceDialog::buildButtonBox(const bool replace)
 {
     m_Buttons = new QDialogButtonBox(this);
     auto find = m_Buttons->addButton(tr("Find"), QDialogButtonBox::AcceptRole);
+    find->setDefault(true);
     connect(find, &QPushButton::clicked, this, &FindReplaceDialog::handleFind);
     if (replace) {
         auto replaceb = m_Buttons->addButton(tr("Replace"), QDialogButtonBox::ActionRole);
-        auto replaceall = m_Buttons->addButton(tr("Replace All"), QDialogButtonBox::ActionRole);
+        auto replaceall = m_Buttons->addButton(tr("Replace all"), QDialogButtonBox::ActionRole);
         connect(replaceb, &QPushButton::clicked, this, &FindReplaceDialog::handleReplace);
         connect(replaceall, &QPushButton::clicked, this, &FindReplaceDialog::handleReplaceAll);
     }
@@ -43,15 +39,16 @@ QWidget *FindReplaceDialog::buildButtonBox(const bool replace)
 QLayout *FindReplaceDialog::buildForm(const bool replace)
 {
     auto directions = new QGroupBox(tr("Direction"), this);
-    auto flags = new QGroupBox(tr("Flags"), this);
+    auto flags = new QGroupBox(tr("Options"), this);
     auto directionsl = new QVBoxLayout(directions);
     auto flagsl = new QVBoxLayout(flags);
     auto form = new QFormLayout;
     directionsl->addWidget(new QRadioButton(tr("Up"), this));
     directionsl->addWidget(m_RadioDown = new QRadioButton(tr("Down"), this));
-    flagsl->addWidget(m_CheckCase = new QCheckBox(tr("Case Sensitive"), this));
+    flagsl->addWidget(m_CheckCase = new QCheckBox(tr("Match case"), this));
     flagsl->addWidget(m_CheckWhole = new QCheckBox(tr("Whole words"), this));
-    flagsl->addWidget(m_CheckRegexp = new QCheckBox(tr("Use Regexp"), this));
+    flagsl->addWidget(m_CheckRegexp = new QCheckBox(tr("Regular expression"), this));
+    m_CheckRegexp->setObjectName("RegularExpression");
     form->addRow(tr("Find"), m_EditFind = new QLineEdit(this));
     if (replace) {
         form->addRow(tr("Replace"), m_EditReplacement = new QLineEdit(this));
@@ -62,7 +59,7 @@ QLayout *FindReplaceDialog::buildForm(const bool replace)
     auto layout = new QVBoxLayout;
     layout->addLayout(form);
     layout->addLayout(options);
-    layout->addWidget(m_LabelMessage = new QLabel(tr("Ready!"), this));
+    layout->addWidget(m_LabelMessage = new QLabel(tr("Ready"), this));
     m_LabelMessage->setAlignment(Qt::AlignTop | Qt::AlignRight);
     m_LabelMessage->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     return layout;

@@ -1,4 +1,5 @@
 #include <QFontComboBox>
+#include "studio.h"
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QSettings>
@@ -13,32 +14,30 @@ AppearanceSettingsWidget::AppearanceSettingsWidget(QWidget *parent)
 QLayout *AppearanceSettingsWidget::buildForm()
 {
     auto layout = new QFormLayout();
+    layout->setSpacing(14);
     auto themes = new QHBoxLayout();
     QRadioButton *light = new QRadioButton(tr("Light"), this);
     themes->addWidget(light);
     themes->addWidget(m_RadioThemeDark = new QRadioButton(tr("Dark"), this));
+    light->setIcon(Studio::icon("light_mode"));
+    m_RadioThemeDark->setIcon(Studio::icon("dark_mode"));
+    themes->addStretch();
     layout->addRow(tr("Theme"), themes);
-    layout->addRow(tr("Editor Font"), m_ComboEditorFont = new QFontComboBox(this));
-    layout->addRow(tr("Editor Font Size"), m_SpinEditorFontSize = new QSpinBox(this));
-    m_SpinEditorFontSize->setMinimum(10);
+    layout->addRow(tr("Editor font"), m_ComboEditorFont = new QFontComboBox(this));
+    layout->addRow(tr("Font size"), m_SpinEditorFontSize = new QSpinBox(this));
+    m_SpinEditorFontSize->setMinimum(8);
     m_SpinEditorFontSize->setSingleStep(1);
-    layout->addRow(tr("Show Whitespaces?"), m_CheckShowWhitespaces = new QCheckBox(this));
+    m_SpinEditorFontSize->setSuffix(tr(" pt"));
+    layout->addRow(QString(), m_CheckShowWhitespaces = new QCheckBox(tr("Show spaces and tabs"), this));
     QSettings settings;
-    const bool dark = settings.value("dark_theme", false).toBool();
+    const bool dark = settings.value("dark_theme", Studio::dark()).toBool();
     if (dark) {
         m_RadioThemeDark->setChecked(true);
     } else {
         light->setChecked(true);
     }
-#ifdef Q_OS_WIN
-    const QString font = settings.value("editor_font", "Courier New").toString();
-#elif defined(Q_OS_MACOS)
-    const QString font = settings.value("editor_font", "Monaco").toString();
-#else
-    const QString font = settings.value("editor_font", "Ubuntu Mono").toString();
-#endif
-    m_ComboEditorFont->setCurrentText(font);
-    m_SpinEditorFontSize->setValue(settings.value("editor_font_size", 10).toInt());
+    m_ComboEditorFont->setCurrentText(Studio::editorFont().family());
+    m_SpinEditorFontSize->setValue(Studio::editorFont().pointSize());
     m_CheckShowWhitespaces->setChecked(settings.value("editor_whitespaces", false).toBool());
     return layout;
 }

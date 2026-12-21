@@ -24,6 +24,7 @@ public:
     static bool isTextFile(const QString &path);
     bool open(const QString &path);
     bool save();
+    void applyAppearance();
     void completeSmali();
     QList<Smali::Diagnostic> diagnostics();
 protected:
@@ -38,6 +39,7 @@ private:
     QTimer *m_AnalysisTimer = nullptr;
     QList<Smali::Diagnostic> m_Diagnostics;
     QList<QTextEdit::ExtraSelection> m_Underlines;
+    class ThemedSyntaxHighlighter *m_Highlighter = nullptr;
     QString m_FilePath;
     bool m_Crlf = false;
     bool m_Utf8Bom = false;

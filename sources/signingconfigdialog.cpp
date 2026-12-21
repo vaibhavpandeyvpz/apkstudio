@@ -7,13 +7,10 @@ SigningConfigDialog::SigningConfigDialog(QWidget *parent)
     auto layout = new QVBoxLayout(this);
     layout->addWidget(m_Widget = new SigningConfigWidget(this));
     layout->addWidget(buildButtonBox());
-    layout->setContentsMargins(4, 4, 4, 4);
-    layout->setSpacing(2);
+    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setSpacing(10);
     setAttribute(Qt::WA_DeleteOnClose);
     setMinimumSize(320, 160);
-#ifdef Q_OS_WIN
-    setWindowIcon(QIcon(":/icons/fugue/edit-signiture.png"));
-#endif
     setWindowTitle(tr("Sign APK"));
 }
 

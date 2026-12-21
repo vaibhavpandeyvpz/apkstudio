@@ -3,7 +3,6 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
-#include <QIcon>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -15,12 +14,9 @@ KeystoreGenerateDialog::KeystoreGenerateDialog(QWidget *parent)
     auto layout = new QVBoxLayout(this);
     layout->addLayout(buildForm());
     layout->addWidget(buildButtonBox());
-    layout->setContentsMargins(4, 4, 4, 4);
-    layout->setSpacing(2);
+    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setSpacing(10);
     setMinimumSize(400, 280);
-#ifdef Q_OS_WIN
-    setWindowIcon(QIcon(":/icons/fugue/edit-signiture.png"));
-#endif
     setWindowTitle(tr("Generate Keystore"));
     
     // Initial validation
@@ -117,7 +113,7 @@ QLayout *KeystoreGenerateDialog::buildForm()
     m_SpinKeySize->setSuffix(tr(" bits"));
     layout->addRow(tr("Key Size"), m_SpinKeySize);
     
-    layout->setSpacing(2);
+    layout->setSpacing(10);
     return layout;
 }
 

@@ -33,6 +33,7 @@ QString SigningConfigWidget::aliasPassword() const
 QLayout *SigningConfigWidget::buildLayout()
 {
     auto layout = new QFormLayout(this);
+    layout->setSpacing(10);
     layout->addRow(tr("Keystore"), m_EditKeystore = new QLineEdit(this));
     QPushButton* browseButton;
     QPushButton* generateButton;
@@ -45,12 +46,12 @@ QLayout *SigningConfigWidget::buildLayout()
     empty->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     child->addWidget(empty);
     layout->addRow("", child);
-    layout->addRow(tr("Keystore Password"), m_EditKeystorePassword = new QLineEdit(this));
+    layout->addRow(tr("Keystore password"), m_EditKeystorePassword = new QLineEdit(this));
     m_EditKeystorePassword->setEchoMode(QLineEdit::Password);
     layout->addRow(tr("Alias"), m_EditAlias = new QLineEdit(this));
-    layout->addRow(tr("Alias Password"), m_EditAliasPassword = new QLineEdit(this));
+    layout->addRow(tr("Alias password"), m_EditAliasPassword = new QLineEdit(this));
     m_EditAliasPassword->setEchoMode(QLineEdit::Password);
-    layout->addRow(tr("Zipalign?"), m_CheckZipalign = new QCheckBox(this));
+    layout->addRow(QString(), m_CheckZipalign = new QCheckBox(tr("Align APK before signing"), this));
     QSettings settings;
     m_EditKeystore->setText(settings.value("signing_keystore").toString());
     m_EditKeystorePassword->setText(settings.value("signing_keystore_password").toString());

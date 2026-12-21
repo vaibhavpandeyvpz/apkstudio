@@ -11,19 +11,58 @@
         <file>yml.def</file>
     </qresource>
     <qresource prefix="/icons">
-        <file>icon.ico</file>
-        <file>fugue/application-terminal.png</file>
-        <file>icons8/icons8-android-os-48.png</file>
-        <file>icons8/icons8-folder-48.png</file>
-        <file>icons8/icons8-gear-48.png</file>
-        <file>icons8/icons8-hammer-48.png</file>
-        <file>icons8/icons8-software-installer-48.png</file>
-        <file>fugue/android.png</file>
-        <file>fugue/edit-signiture.png</file>
-        <file>fugue/binocular.png</file>
-        <file>fugue/edit-replace.png</file>
-        <file>fugue/gear.png</file>
-        <file>fugue/color.png</file>
+        <file>material/account_tree.svg</file>
+        <file>material/android.svg</file>
+        <file>material/arrow_back.svg</file>
+        <file>material/bug_report.svg</file>
+        <file>material/build.svg</file>
+        <file>material/close.svg</file>
+        <file>material/code.svg</file>
+        <file>material/content_copy.svg</file>
+        <file>material/content_cut.svg</file>
+        <file>material/content_paste.svg</file>
+        <file>material/dark_mode.svg</file>
+        <file>material/data_object.svg</file>
+        <file>material/delete_sweep.svg</file>
+        <file>material/deployed_code.svg</file>
+        <file>material/description.svg</file>
+        <file>material/download.svg</file>
+        <file>material/draft.svg</file>
+        <file>material/error.svg</file>
+        <file>material/file_open.svg</file>
+        <file>material/find_in_page.svg</file>
+        <file>material/find_replace.svg</file>
+        <file>material/folder.svg</file>
+        <file>material/folder_open.svg</file>
+        <file>material/help.svg</file>
+        <file>material/horizontal_rule.svg</file>
+        <file>material/image.svg</file>
+        <file>material/info.svg</file>
+        <file>material/integration_instructions.svg</file>
+        <file>material/keyboard_command_key.svg</file>
+        <file>material/light_mode.svg</file>
+        <file>material/list_alt.svg</file>
+        <file>material/memory.svg</file>
+        <file>material/menu_book.svg</file>
+        <file>material/my_location.svg</file>
+        <file>material/new_window.svg</file>
+        <file>material/open_in_new.svg</file>
+        <file>material/package_2.svg</file>
+        <file>material/palette.svg</file>
+        <file>material/redo.svg</file>
+        <file>material/refresh.svg</file>
+        <file>material/save.svg</file>
+        <file>material/save_as.svg</file>
+        <file>material/search.svg</file>
+        <file>material/settings.svg</file>
+        <file>material/signature.svg</file>
+        <file>material/terminal.svg</file>
+        <file>material/tune.svg</file>
+        <file>material/undo.svg</file>
+        <file>material/unfold_less.svg</file>
+        <file>material/warning.svg</file>
+        <file>material/wrap_text.svg</file>
+        <file>material/LICENSE</file>
     </qresource>
     <qresource prefix="/images">
         <file>checkerboard.png</file>
@@ -36,5 +75,6 @@
     </qresource>
     <qresource prefix="/">
         <file>about.html</file>
+        <file>studio.qss</file>
     </qresource>
 </RCC>

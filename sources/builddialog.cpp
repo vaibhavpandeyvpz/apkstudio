@@ -15,8 +15,10 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
     : QDialog(parent), m_Major(apktoolMajor)
 {
     setWindowTitle(tr("Build %1").arg(QDir(folder).dirName()));
-    setMinimumWidth(460);
+    setMinimumWidth(540);
     auto form = new QFormLayout(this);
+    form->setContentsMargins(18, 18, 18, 18);
+    form->setSpacing(10);
     auto row = new QHBoxLayout;
     m_Presets = new QComboBox(this);
     m_Presets->addItem(tr("Default"));
