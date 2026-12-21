@@ -1,0 +1,32 @@
+#pragma once
+
+#include <QDialog>
+#include <QFutureWatcher>
+#include "smalinavigation.h"
+
+class QLabel;
+class QListView;
+class QPushButton;
+class QSortFilterProxyModel;
+
+class SmaliNavigationDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    explicit SmaliNavigationDialog(Smali::Lookup lookup, QWidget *parent);
+    void showSymbols(const QString &path, const QString &source);
+    void search(const QString &root, const QHash<QString, QString> &buffers, const QString &symbol);
+    SearchMatch selectedMatch() const;
+private:
+    void setMatches(const QList<SearchMatch> &matches);
+    void refreshSelection();
+
+    Smali::Lookup m_Lookup;
+    QString m_Root;
+    QList<SearchMatch> m_Matches;
+    QFutureWatcher<QList<SearchMatch>> m_Watcher;
+    QSortFilterProxyModel *m_Filter;
+    QListView *m_List;
+    QLabel *m_Status;
+    QPushButton *m_Open;
+};

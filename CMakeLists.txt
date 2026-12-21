@@ -85,6 +85,8 @@ set(SOURCES
     sources/settingsdialog.cpp
     sources/signingconfigdialog.cpp
     sources/signingconfigwidget.cpp
+    sources/smalinavigation.cpp
+    sources/smalinavigationdialog.cpp
     sources/sourcecodeedit.cpp
     sources/splashwindow.cpp
     sources/themedsyntaxhighlighter.cpp
@@ -113,10 +115,13 @@ set(HEADERS
     sources/keystoregenerateworker.h
     sources/mainwindow.h
     sources/processutils.h
+    sources/searchmatch.h
     sources/searchpattern.h
     sources/settingsdialog.h
     sources/signingconfigdialog.h
     sources/signingconfigwidget.h
+    sources/smalinavigation.h
+    sources/smalinavigationdialog.h
     sources/sourcecodeedit.h
     sources/splashwindow.h
     sources/themedsyntaxhighlighter.h

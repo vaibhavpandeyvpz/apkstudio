@@ -5,6 +5,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QLineEdit>
+#include "apkdecompileworker.h"
 
 class ApkDecompileDialog : public QDialog
 {
@@ -13,14 +14,14 @@ public:
     explicit ApkDecompileDialog(const QString &apk, QWidget *parent = nullptr);
     QString apk() const;
     QString folder() const;
-    bool java() const;
-    bool resources() const;
-    bool smali() const;
-    QString frameworkTag() const;
-    QString extraArguments() const;
+    DecompileOptions options() const;
 private:
     QDialogButtonBox *m_ButtonBox;
     QCheckBox *m_CheckJava;
+    QCheckBox *m_CheckDeobfuscate;
+    QCheckBox *m_CheckShowBadCode;
+    QCheckBox *m_CheckSnapshot;
+    QLineEdit *m_EditJadxArguments;
     QCheckBox *m_CheckResources;
     QCheckBox *m_CheckSmali;
     QLineEdit *m_EditApk;

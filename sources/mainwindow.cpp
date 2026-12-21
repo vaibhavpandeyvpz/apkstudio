@@ -24,6 +24,7 @@
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTextStream>
+#include <QTextBlock>
 #include <QTextDocumentFragment>
 #include <QThread>
 #include <QTimer>
@@ -47,6 +48,7 @@
 #include "settingsdialog.h"
 #include "signingconfigdialog.h"
 #include "sourcecodeedit.h"
+#include "smalinavigationdialog.h"
 
 #define COLOR_CODE 0x2ad2c9
 #define COLOR_COMMAND 0xd0d2d3
@@ -314,6 +316,16 @@ QMenuBar *MainWindow::buildMenuBar()
     m_ActionReplace->setEnabled(false);
     m_ActionGoto = edit->addAction(tr("Go to"), this, &MainWindow::handleActionGoto);
     m_ActionGoto->setEnabled(false);
+    m_ActionBack = edit->addAction(tr("Go back"), Qt::ALT | Qt::Key_Left, this, &MainWindow::goBack);
+    m_ActionBack->setEnabled(false);
+    const auto addNavigation = [&](const QString &label, QKeySequence key, Smali::Lookup lookup) {
+        auto action = edit->addAction(label, key, this, [this, lookup] { navigateSmali(lookup); });
+        action->setEnabled(false);
+        m_SmaliActions << action;
+    };
+    addNavigation(tr("Go to symbol..."), Qt::CTRL | Qt::SHIFT | Qt::Key_O, Smali::Lookup::Symbols);
+    addNavigation(tr("Go to definition"), Qt::Key_F12, Smali::Lookup::Definition);
+    addNavigation(tr("Find references"), Qt::SHIFT | Qt::Key_F12, Smali::Lookup::References);
     edit->addSeparator();
     edit->addAction(tr("Settings"), QKeySequence::Preferences, this, &MainWindow::handleActionSettings);
     auto view = menubar->addMenu(tr("View"));
@@ -546,7 +558,7 @@ void MainWindow::openApkFile(const QString &apkPath)
     auto dialog = new ApkDecompileDialog(QDir::toNativeSeparators(apkPath), this);
         if (dialog->exec() == QDialog::Accepted) {
             auto thread = new QThread();
-            auto worker = new ApkDecompileWorker(dialog->apk(), dialog->folder(), dialog->smali(), dialog->resources(), dialog->java(), dialog->frameworkTag(), dialog->extraArguments());
+            auto worker = new ApkDecompileWorker(dialog->apk(), dialog->folder(), dialog->options());
             worker->moveToThread(thread);
             connect(worker, &ApkDecompileWorker::decompileFailed, this, &MainWindow::handleDecompileFailed);
             connect(worker, &ApkDecompileWorker::decompileFinished, this, &MainWindow::handleDecompileFinished);
@@ -720,6 +732,106 @@ void MainWindow::handleActionFolder()
         QSettings().value("open_project").toString());
     if (!folder.isEmpty()) {
         openProject(folder);
+    }
+}
+
+QString MainWindow::projectForFile(const QString &path) const
+{
+    QString best;
+    for (int i = 0; i < m_ProjectsTree->topLevelItemCount(); ++i) {
+        const QDir root(m_ProjectsTree->topLevelItem(i)->data(0, Qt::UserRole + 2).toString());
+        const QString relative = root.relativeFilePath(path);
+        if (!QDir::isAbsolutePath(relative) && !relative.startsWith("../") && root.absolutePath().size() > best.size()) {
+            best = root.absolutePath();
+        }
+    }
+    return best;
+}
+
+void MainWindow::navigateSmali(Smali::Lookup lookup)
+{
+    auto edit = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    if (!edit) {
+        return;
+    }
+    SmaliNavigationDialog dialog(lookup, this);
+    if (lookup == Smali::Lookup::Symbols) {
+        dialog.showSymbols(edit->filePath(), edit->toPlainText());
+    } else {
+        const QString root = projectForFile(edit->filePath());
+        if (root.isEmpty()) {
+            statusBar()->showMessage(tr("Open the folder containing this file to search Smali symbols."), 6000);
+            return;
+        }
+        auto cursor = edit->textCursor();
+        cursor.setPosition(cursor.selectionStart());
+        const QString symbol = Smali::symbolAt(edit->toPlainText(), cursor.blockNumber() + 1, cursor.positionInBlock());
+        if (symbol.isEmpty()) {
+            statusBar()->showMessage(tr("Place the cursor on a Smali class, method or field name."), 6000);
+            return;
+        }
+        QHash<QString, QString> buffers;
+        for (int i = 0; i < m_TabEditors->count(); ++i) {
+            auto tab = qobject_cast<SourceCodeEdit *>(m_TabEditors->widget(i));
+            if (tab && tab->filePath().endsWith(".smali", Qt::CaseInsensitive)) {
+                buffers.insert(QFileInfo(tab->filePath()).absoluteFilePath(), tab->toPlainText());
+            }
+        }
+        dialog.search(root, buffers, symbol);
+    }
+    if (dialog.exec() == QDialog::Accepted && !openMatch(dialog.selectedMatch())) {
+        statusBar()->showMessage(tr("The file changed. Run the search again."), 6000);
+    }
+}
+
+bool MainWindow::openMatch(const SearchMatch &match)
+{
+    if (match.filePath.isEmpty()) {
+        return false;
+    }
+    auto previous = qobject_cast<SourceCodeEdit *>(m_TabEditors->currentWidget());
+    const auto origin = previous ? previous->textCursor() : QTextCursor();
+    openFile(match.filePath);
+    auto edit = qobject_cast<SourceCodeEdit *>(findTabWidget(match.filePath));
+    if (!edit) {
+        return false;
+    }
+    const auto block = edit->document()->findBlockByNumber(match.lineNumber - 1);
+    if (!block.isValid() || block.text() != match.lineText) {
+        return false;
+    }
+    QTextCursor cursor(block);
+    cursor.setPosition(block.position() + match.matchStart);
+    cursor.setPosition(cursor.position() + match.matchLength, QTextCursor::KeepAnchor);
+    if (!origin.isNull() && (previous != edit || origin.position() != cursor.position() || origin.anchor() != cursor.anchor())) {
+        if (m_JumpHistory.size() >= 100) {
+            m_JumpHistory.removeFirst();
+        }
+        m_JumpHistory.append(origin);
+        m_ActionBack->setEnabled(true);
+    }
+    edit->setTextCursor(cursor);
+    edit->centerCursor();
+    edit->setFocus();
+    return true;
+}
+
+void MainWindow::goBack()
+{
+    if (m_JumpHistory.isEmpty()) {
+        return;
+    }
+    const auto cursor = m_JumpHistory.takeLast();
+    m_ActionBack->setEnabled(!m_JumpHistory.isEmpty());
+    for (int i = 0; i < m_TabEditors->count(); ++i) {
+        auto edit = qobject_cast<SourceCodeEdit *>(m_TabEditors->widget(i));
+        if (edit && edit->document() == cursor.document()) {
+            m_TabEditors->setCurrentIndex(i);
+            edit->setTextCursor(cursor);
+            edit->centerCursor();
+            edit->setFocus();
+            return;
+        }
     }
 }
 
@@ -1059,13 +1171,16 @@ void MainWindow::handleDecompileFailed(const QString &apk)
     m_StatusMessage->setText(tr("Decompilation failed."));
 }
 
-void MainWindow::handleDecompileFinished(const QString &apk, const QString &folder)
+void MainWindow::handleDecompileFinished(const QString &apk, const QString &folder, const QStringList &warnings)
 {
     Q_UNUSED(apk)
     m_ProgressDialog->close();
     m_ProgressDialog->deleteLater();
     m_StatusMessage->setText(tr("Decompilation finished."));
     openProject(folder);
+    if (!warnings.isEmpty()) {
+        QMessageBox::warning(this, tr("Project opened with warnings"), warnings.join("\n\n"));
+    }
 }
 
 void MainWindow::handleDecompileProgress(const int percent, const QString &message)
@@ -1296,6 +1411,10 @@ void MainWindow::handleTabChanged(const int index)
     m_ActionSave->setEnabled(edit || hex);
     updateSaveAll();
     m_ActionGoto->setEnabled(edit);
+    const bool smali = edit && path.endsWith(".smali", Qt::CaseInsensitive);
+    for (auto action : m_SmaliActions) {
+        action->setEnabled(smali);
+    }
     for (auto conn: m_EditorConnections) {
         disconnect(conn);
     }
@@ -1373,6 +1492,12 @@ void MainWindow::removeTab(int index)
             m_ModelOpenFiles->removeRow(i);
             break;
         }
+    }
+    if (auto edit = qobject_cast<SourceCodeEdit *>(widget)) {
+        m_JumpHistory.removeIf([edit](const QTextCursor &cursor) {
+            return cursor.document() == edit->document();
+        });
+        m_ActionBack->setEnabled(!m_JumpHistory.isEmpty());
     }
     m_TabEditors->removeTab(index);
     widget->deleteLater();
@@ -1523,7 +1648,25 @@ void MainWindow::openFile(const QString &path)
     if (images.contains(info.suffix().toLower())) {
         tryOpen(new ImageViewerWidget(this));
     } else if (SourceCodeEdit::isTextFile(path)) {
-        tryOpen(new SourceCodeEdit(this));
+        auto editor = new SourceCodeEdit(this);
+        if (path.endsWith(".smali", Qt::CaseInsensitive)) {
+            editor->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(editor, &QWidget::customContextMenuRequested, this, [this, editor](const QPoint &point) {
+                const auto selected = editor->textCursor();
+                const auto clicked = editor->cursorForPosition(point);
+                if (!selected.hasSelection() || clicked.position() < selected.selectionStart()
+                        || clicked.position() >= selected.selectionEnd()) {
+                    editor->setTextCursor(clicked);
+                }
+                auto menu = editor->createStandardContextMenu();
+                menu->addSeparator();
+                menu->addAction(m_ActionBack);
+                menu->addActions(m_SmaliActions);
+                menu->exec(editor->viewport()->mapToGlobal(point));
+                delete menu;
+            });
+        }
+        tryOpen(editor);
     } else {
         tryOpen(new HexEdit(this));
     }
@@ -1617,6 +1760,9 @@ void MainWindow::reloadChildren(QTreeWidgetItem *item)
     if (dir.exists()) {
         QFileInfoList files = dir.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot, QDir::DirsFirst);
         foreach (auto info, files) {
+            if (info.fileName() == ".git") {
+                continue;
+            }
             QTreeWidgetItem *child = new QTreeWidgetItem(item);
             child->setData(0, Qt::UserRole + 1, info.isDir() ? Folder : File);
             child->setData(0, Qt::UserRole + 2, info.absoluteFilePath());

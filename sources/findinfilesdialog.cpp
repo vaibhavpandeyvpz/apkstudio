@@ -131,7 +131,7 @@ void FindInFilesDialog::scanDirectory(const QString &dirPath, const QRegularExpr
     const auto entries = QDir(dirPath).entryInfoList(
         QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDir::Name | QDir::DirsFirst);
     for (const QFileInfo &info : entries) {
-        if (info.isSymLink() || info.isJunction()) {
+        if (info.isSymLink() || info.isJunction() || info.fileName() == ".git") {
             continue;
         }
         if (info.isDir()) {
@@ -314,25 +314,7 @@ void FindInFilesDialog::onResultClicked(QListWidgetItem *item)
         return; // Header item, do nothing
     }
     
-    SearchMatch match = data.value<SearchMatch>();
-    
-    if (!m_MainWindow) {
-        return;
-    }
-    m_MainWindow->openFile(match.filePath);
-    auto edit = qobject_cast<SourceCodeEdit *>(m_MainWindow->findTabWidget(match.filePath));
-    if (!edit) {
-        return;
-    }
-    const auto block = edit->document()->findBlockByNumber(match.lineNumber - 1);
-    if (!block.isValid() || block.text() != match.lineText) {
+    if (m_MainWindow && !m_MainWindow->openMatch(data.value<SearchMatch>())) {
         m_LabelStatus->setText(tr("The file changed. Run the search again."));
-        return;
     }
-    QTextCursor cursor(block);
-    cursor.setPosition(block.position() + match.matchStart);
-    cursor.setPosition(cursor.position() + match.matchLength, QTextCursor::KeepAnchor);
-    edit->setTextCursor(cursor);
-    edit->ensureCursorVisible();
 }
-

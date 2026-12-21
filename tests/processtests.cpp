@@ -4,6 +4,9 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QScopeGuard>
+#include <QSignalSpy>
+#include "apkdecompileworker.h"
 #include "adbinstallworker.h"
 #include "processutils.h"
 
@@ -89,6 +92,93 @@ private slots:
         QCOMPARE(QFileInfo(result.output.value(0)), QFileInfo(shim));
     }
 #endif
+
+    void decodeWithOptionalSteps()
+    {
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        const auto oldHome = qgetenv("HOME");
+        const auto restore = qScopeGuard([&] {
+            if (oldHome.isNull()) {
+                qunsetenv("HOME");
+            } else {
+                qputenv("HOME", oldHome);
+            }
+        });
+        qputenv("HOME", home.path().toLocal8Bit());
+        writeExecutable(home.filePath(".gitconfig"), "[user]\n name = Test\n email = test@example.invalid\n");
+        const auto folder = home.filePath("example & test");
+        const auto apk = home.filePath("test.apk");
+        const auto jar = home.filePath("tool.jar");
+        writeExecutable(jar, "");
+#ifdef Q_OS_WIN
+        const auto java = home.filePath("java.cmd");
+        const auto jadx = home.filePath("jadx.cmd");
+        writeExecutable(java, "@exit /b 0\r\n");
+        writeExecutable(jadx, "@exit /b 1\r\n");
+#else
+        const auto java = home.filePath("java");
+        const auto jadx = home.filePath("jadx");
+        writeExecutable(java, "#!/bin/sh\nexit 0\n");
+        writeExecutable(jadx, "#!/bin/sh\nexit 1\n");
+#endif
+        QSettings().setValue("java_exe", java);
+        QSettings().setValue("apktool_jar", jar);
+        QSettings().setValue("jadx_exe", jadx);
+        DecompileOptions options;
+        options.java = true;
+        options.snapshot = true;
+        options.jadxArguments = {"--deobf"};
+        options.extraArguments = "--no-debug-info";
+        ApkDecompileWorker worker(apk, folder, options);
+        QSignalSpy completed(&worker, &ApkDecompileWorker::decompileFinished);
+        QSignalSpy failed(&worker, &ApkDecompileWorker::decompileFailed);
+        worker.decompile();
+        QCOMPARE(failed.count(), 1); // Exit code zero without apktool.yml is not a project.
+        QCOMPARE(completed.count(), 0);
+        QStringList javaArgs, jadxArgs;
+        connect(ProcessOutput::instance(), &ProcessOutput::commandStarting, &worker,
+                [&](const QString &exe, const QStringList &args) {
+            if (exe == java) {
+                javaArgs = args;
+                writeExecutable(folder + "/apktool.yml", "version: 2\n");
+                writeExecutable(folder + "/build/artifact", "generated");
+                writeExecutable(folder + "/dist/output.apk", "generated");
+                writeExecutable(folder + "/.gitignore", "local-only\n");
+            } else if (exe == jadx) {
+                jadxArgs = args;
+            }
+        });
+        QStringList errors;
+        connect(ProcessOutput::instance(), &ProcessOutput::commandFinished, &worker, [&](const ProcessResult &result) {
+            if (result.code != 0) {
+                errors << result.error << result.output;
+            }
+        });
+        worker.decompile();
+        QCOMPARE(completed.count(), 1);
+        QVERIFY(javaArgs.contains("--no-debug-info"));
+        QVERIFY(!javaArgs.contains("--deobf"));
+        QCOMPARE(jadxArgs, QStringList({"--deobf", "-r", "-d", folder, apk}));
+        auto warnings = completed.takeFirst().at(2).toStringList();
+        QVERIFY(warnings.value(0).contains("JADX"));
+        const auto git = ProcessUtils::findInPath("git");
+        if (git.isEmpty()) {
+            QCOMPARE(warnings.size(), 2);
+            return;
+        }
+        QVERIFY2(warnings.size() == 1, qPrintable((warnings + errors).join(", ")));
+        const auto files = ProcessUtils::runCommand(git, {"-C", folder, "ls-tree", "--name-only", "HEAD"});
+        QCOMPARE(files.code, 0);
+        QCOMPARE(files.output, QStringList({".gitignore", "apktool.yml"}));
+        QFile ignore(folder + "/.gitignore");
+        QVERIFY(ignore.open(QIODevice::ReadOnly));
+        QCOMPARE(ignore.readAll(), "local-only\n");
+        ignore.close();
+        worker.decompile();
+        QCOMPARE(completed.count(), 1);
+        QVERIFY(completed.takeFirst().at(2).toStringList().last().contains("already existed"));
+    }
 
     void adbSerialPrecedesInstall()
     {

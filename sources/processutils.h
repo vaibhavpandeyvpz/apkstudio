@@ -2,6 +2,7 @@
 #define PROCESSUTILS_H
 
 #include <QObject>
+#include <QProcessEnvironment>
 #include <QStringList>
 
 #define PROCESS_TIMEOUT_SECS 5 * 60
@@ -36,7 +37,8 @@ public:
     static QString javaExe();
     static int javaHeapSize();
     static QString uberApkSignerJar();
-    static ProcessResult runCommand(const QString &exe, const QStringList &args = QStringList(), const int timeout = PROCESS_TIMEOUT_SECS);
+    static ProcessResult runCommand(const QString &exe, const QStringList &args = QStringList(), const int timeout = PROCESS_TIMEOUT_SECS,
+                                    QProcessEnvironment env = QProcessEnvironment::systemEnvironment());
 };
 
 Q_DECLARE_METATYPE(ProcessResult);

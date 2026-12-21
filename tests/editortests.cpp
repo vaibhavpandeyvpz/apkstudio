@@ -8,6 +8,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include "apkdecompiledialog.h"
+#include "smalinavigationdialog.h"
 #include "findinfilesdialog.h"
 #include "hexedit.h"
 #include "mainwindow.h"
@@ -48,6 +50,125 @@ private slots:
     void init()
     {
         QSettings().clear();
+    }
+
+    void decompileOptions()
+    {
+        ApkDecompileDialog dialog(temp.filePath("app.apk"));
+        const auto defaults = dialog.options();
+        QVERIFY(defaults.smali && defaults.resources);
+        QVERIFY(!defaults.java && !defaults.snapshot);
+        auto boxes = dialog.findChildren<QCheckBox *>();
+        auto fields = dialog.findChildren<QLineEdit *>();
+        auto java = boxes.at(2);
+        auto jadx = fields.last();
+        QVERIFY(!jadx->isEnabled());
+        java->setChecked(true);
+        QVERIFY(jadx->isEnabled());
+        boxes.at(3)->setChecked(true);
+        boxes.at(4)->setChecked(true);
+        jadx->setText("--deobf --class \"a b\"");
+        QCOMPARE(dialog.options().jadxArguments, QStringList({"--deobf", "--class", "a b", "--show-bad-code"}));
+        java->setChecked(false);
+        QVERIFY(dialog.options().jadxArguments.isEmpty());
+        boxes.last()->setChecked(true);
+        QVERIFY(dialog.options().snapshot);
+        fields.at(1)->setText(temp.path());
+        QVERIFY(!dialog.options().snapshot);
+        QVERIFY(!boxes.last()->isEnabled());
+    }
+
+    void smaliDescriptors()
+    {
+        const QString code = ".class public Ldemo/Outer$Inner;\n"
+                             "  .field private static counter:I = 0x1\n"
+                             ".method public constructor <init>([Ldemo/B;I)V\n"
+                             "invoke-direct {v0}, Ldemo/Outer$Inner;-><init>([Ldemo/B;I)V\n"
+                             "sget v0, Ldemo/Outer$Inner;->counter:I # Ldemo/B;\n"
+                             "const-string v1, \"\\\"Ldemo/B;\"";
+        const QString owner = "Ldemo/Outer$Inner;";
+        const auto symbols = Smali::symbols("example.smali", code);
+        QCOMPARE(symbols.size(), 3);
+        QCOMPARE(Smali::symbolAt(code, 1, 16), owner);
+        QCOMPARE(Smali::symbolAt(code, 2, 26), owner + "->counter:I");
+        QCOMPARE(Smali::symbolAt(code, 3, 29), owner + "-><init>([Ldemo/B;I)V");
+        QCOMPARE(Smali::symbolAt(code, 4, 24), owner);
+        QCOMPARE(Smali::symbolAt(code, 4, 41), owner + "-><init>([Ldemo/B;I)V");
+        QCOMPARE(Smali::symbolAt(code, 4, 52), "Ldemo/B;");
+        QCOMPARE(Smali::symbolAt(code, 5, 32), owner + "->counter:I");
+        QVERIFY(Smali::symbolAt(code, 5, 44).isEmpty());
+        QVERIFY(Smali::symbolAt(code, 6, 22).isEmpty());
+    }
+
+    void smaliCrossDexNavigation()
+    {
+        QTemporaryDir project, other;
+        QVERIFY(project.isValid() && other.isValid());
+        const QString target = project.filePath("smali_classes2/pkg/Target.smali");
+        const QString caller = project.filePath("smali/Caller.smali");
+        QVERIFY(QDir().mkpath(QFileInfo(target).absolutePath()));
+        QVERIFY(QDir().mkpath(QFileInfo(caller).absolutePath()));
+        writeFile(target, ".class public Lpkg/Target;\n.method public foo(I)V\n.method public foo()V\n");
+        writeFile(other.filePath("Target.smali"), ".class Lpkg/Target;\n.method foo()V\n");
+        writeFile(caller, ".class LCaller;\ninvoke-static {}, Lpkg/Target;->foo()V\n"
+                          "invoke-static {v0}, Lpkg/Target;->foo(I)V\n"
+                          "# Lpkg/Target;->foo()V\nconst-string v1, \"Lpkg/Target;->foo()V\"\n");
+        MainWindow window({});
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, project.path())));
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, other.path())));
+        window.openFile(caller);
+        auto editor = qobject_cast<SourceCodeEdit *>(window.findTabWidget(caller));
+        QVERIFY(editor);
+        QVERIFY(editor->find("foo"));
+        auto invoke = [&](const QString &name) {
+            for (auto action : window.findChildren<QAction *>()) {
+                if (action->text() == name) {
+                    QVERIFY(action->isEnabled());
+                    action->trigger();
+                    return;
+                }
+            }
+            QFAIL("Missing navigation command");
+        };
+        QTimer::singleShot(4000, &window, [&window] {
+            if (auto dialog = window.findChild<SmaliNavigationDialog *>()) {
+                dialog->reject();
+            }
+        });
+        invoke("Go to definition");
+        auto definition = qobject_cast<SourceCodeEdit *>(window.findTabWidget(target));
+        QVERIFY(definition);
+        QCOMPARE(definition->textCursor().selectedText(), "foo()V");
+        QCOMPARE(definition->textCursor().blockNumber(), 2);
+        editor->appendPlainText("invoke-static {}, Lpkg/Target;->foo()V");
+        QTimer::singleShot(0, &window, [] {
+            auto dialog = qobject_cast<SmaliNavigationDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto list = dialog->findChild<QListView *>();
+            QTRY_COMPARE_WITH_TIMEOUT(list->model()->rowCount(), 2, 2000);
+            list->setCurrentIndex(list->model()->index(1, 0));
+            dialog->accept();
+        });
+        invoke("Find references");
+        QCOMPARE(editor->textCursor().selectedText(), "foo()V");
+        QCOMPARE(editor->textCursor().blockNumber(), editor->blockCount() - 1);
+        QVERIFY(editor->document()->isModified());
+        window.openFile(target);
+        QTimer::singleShot(0, &window, [] {
+            auto dialog = qobject_cast<SmaliNavigationDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto filter = dialog->findChild<QLineEdit *>();
+            filter->setText("FOO(I)");
+            QTest::keyClick(filter, Qt::Key_Return);
+        });
+        invoke("Go to symbol...");
+        QCOMPARE(definition->textCursor().selectedText(), "foo(I)V");
+        invoke("Go back");
+        QCOMPARE(definition->textCursor().selectedText(), "foo()V");
+        QVERIFY(QMetaObject::invokeMethod(&window, "handleActionClose"));
+        invoke("Go back");
+        QCOMPARE(editor->textCursor().selectedText(), "foo");
+        QCOMPARE(editor->textCursor().blockNumber(), 1);
     }
 
     void replaceAllIsOneUndoStep()

@@ -2,24 +2,31 @@
 #define APKDECOMPILEWORKER_H
 
 #include <QObject>
+#include <QStringList>
+
+struct DecompileOptions {
+    bool smali = true;
+    bool resources = true;
+    bool java = false;
+    bool snapshot = false;
+    QString frameworkTag;
+    QString extraArguments;
+    QStringList jadxArguments;
+};
 
 class ApkDecompileWorker : public QObject
 {
     Q_OBJECT
 public:
-    explicit ApkDecompileWorker(const QString &apk, const QString &folder, const bool smali, const bool resources, const bool java, const QString &frameworkTag = QString(), const QString &extraArguments = QString(), QObject *parent = nullptr);
+    explicit ApkDecompileWorker(const QString &apk, const QString &folder, const DecompileOptions &options, QObject *parent = nullptr);
     void decompile();
 private:
     QString m_Apk;
     QString m_Folder;
-    bool m_Java;
-    bool m_Resources;
-    bool m_Smali;
-    QString m_FrameworkTag;
-    QString m_ExtraArguments;
+    DecompileOptions m_Options;
 signals:
     void decompileFailed(const QString &apk);
-    void decompileFinished(const QString &apk, const QString &folder);
+    void decompileFinished(const QString &apk, const QString &folder, const QStringList &warnings);
     void decompileProgress(const int percent, const QString &message);
     void finished();
     void started();

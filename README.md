@@ -33,6 +33,9 @@ Open-source, cross platform [Qt6](https://www.qt.io/) based IDE for reverse-engi
 - **Framework support** - Install and use manufacturer-specific framework files (e.g., HTC, LG, Samsung) with optional tagging for decompiling and recompiling APKs
 - **Command-line APK opening** - Open APK files directly from the file system via "Open with" context menu or command-line arguments
 - **Extra apktool arguments** - Provide additional command-line arguments (e.g., `--force-all`, `--no-res`) for decompile and recompile operations
+- **Smali navigation** - Browse symbols, jump to definitions and find references across DEX folders
+- **Java source options** - Choose JADX deobfuscation, show inconsistent code or pass additional JADX arguments
+- **Optional Git snapshot** - Start tracking changes from the first decode of a new project
 - **Search functionality** - Quick search in open files and project tree to find items by name
 - Built-in code editor (\*.java; \*.smali; \*.xml; \*.yml) w/ syntax highlighting
 - Built-in viewer for image (\*.gif; \*.jpg; \*.jpeg; \*.png) files
@@ -50,6 +53,25 @@ Please head over to [Releases](https://github.com/vaibhavpandeyvpz/apkstudio/rel
 ### Opening a decompiled folder
 
 Use **File → Open → Folder** (Ctrl+O on Windows) to browse and edit a directory and its subfolders. To rebuild an Apktool project, select the root folder containing `apktool.yml`, or choose **File → Open → Apktool project** and select that file. Build is disabled for folders without `apktool.yml`.
+
+### Navigating Smali
+
+Open a `.smali` file and use the **Edit** menu or right-click in the editor.
+
+| Command | Shortcut | What it does |
+| --- | --- | --- |
+| Go to symbol | Ctrl+Shift+O | Filter the current file's class, fields and methods. |
+| Go to definition | F12 | Jump to a class or member declaration in the open project. |
+| Find references | Shift+F12 | List uses of a class or member in the open project. |
+| Go back | Alt+Left | Return to the previous search or navigation position in an open tab. |
+
+For `Lpkg/Example;->run(I)V`, place the cursor on `Example` to look up the class or on `run` to look up that exact overload. Searches include unsaved edits and skip comments and quoted strings. Definition lookup expects the usual class filename (`Example.smali`) for files that are not open. It matches descriptors directly and does not resolve inherited members or external libraries.
+
+### Import options
+
+In **Open APK**, enable **Decompile with JADX** to configure Java output. Use **JADX arguments** for extra flags and double-quote values containing spaces. The **Apktool arguments** field applies only to decoding. If JADX fails after decoding succeeds, the project still opens with a warning.
+
+For a new output folder, **Create a local Git repo and initial commit** records the decoded project before editing. This option is off by default and requires Git on `PATH` with a configured author name and email. APK Studio adds local exclusions for `/build/` and `/dist/` in `.git/info/exclude`, preserves `.gitignore` and never pushes the commit. If the snapshot fails, the project still opens. Check the console for details.
 
 ### Configuring Java and JADX
 

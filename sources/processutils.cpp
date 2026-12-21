@@ -124,7 +124,7 @@ int ProcessUtils::javaHeapSize()
     return settings.value("java_heap", 256).toInt();
 }
 
-ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &args, const int timeout)
+ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &args, const int timeout, QProcessEnvironment env)
 {
 #ifdef QT_DEBUG
     qDebug() << "Running" << exe << redactSensitiveArguments(args);
@@ -132,7 +132,6 @@ ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &ar
     ProcessOutput::instance()->emitCommandStarting(exe, redactSensitiveArguments(args));
     QProcess process;
     process.setProcessChannelMode(QProcess::MergedChannels);
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     const QString java = javaExe();
     if (!java.isEmpty()) {
         // Oracle's javapath launcher works on PATH but is not a Java home.

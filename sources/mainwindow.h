@@ -18,6 +18,7 @@
 #include <QVBoxLayout>
 #include "findreplacedialog.h"
 #include "processutils.h"
+#include "smalinavigation.h"
 
 class MainWindow : public QMainWindow
 {
@@ -32,6 +33,7 @@ public:
     ~MainWindow();
     void openApkFile(const QString &apkPath);
     void openFile(const QString &file);
+    bool openMatch(const SearchMatch &match);
     QWidget* findTabWidget(const QString& path);
 protected:
     void closeEvent(QCloseEvent *event);
@@ -46,6 +48,9 @@ private:
     QAction *m_ActionFind;
     QAction *m_ActionFindInFiles;
     QAction *m_ActionGoto;
+    QList<QAction *> m_SmaliActions;
+    QAction *m_ActionBack;
+    QList<QTextCursor> m_JumpHistory;
     QAction *m_ActionInstall1;
     QAction *m_ActionInstall2;
     QAction *m_ActionPaste;
@@ -96,6 +101,9 @@ private:
     void removeTab(int index);
     void updateSaveAll();
     QString activeProjectFolder() const;
+    void navigateSmali(Smali::Lookup lookup);
+    void goBack();
+    QString projectForFile(const QString &path) const;
     void updateBuildActions();
     void refreshToolVersions();
 private slots:
@@ -131,7 +139,7 @@ private slots:
     void handleCommandStarting(const QString &exe, const QStringList &args);
     void handleCursorPositionChanged();
     void handleDecompileFailed(const QString &apk);
-    void handleDecompileFinished(const QString &apk, const QString &folder);
+    void handleDecompileFinished(const QString &apk, const QString &folder, const QStringList &warnings);
     void handleDecompileProgress(const int percent, const QString &message);
     void handleFilesSelectionChanged(const QItemSelection &selected, const QItemSelection &deselected);
     void handleInstallFailed(const QString &apk);
