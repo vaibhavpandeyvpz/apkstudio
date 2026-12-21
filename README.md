@@ -47,6 +47,14 @@ Please head over to [Releases](https://github.com/vaibhavpandeyvpz/apkstudio/rel
 
 **Tip:** You can open APK files directly from your file system by right-clicking an `.apk` file, selecting "Open with" → "Choose an app on your PC" (or "Choose another app"), then browsing to the APK Studio executable. Alternatively, you can pass the APK file path as a command-line argument. The decompile dialog will automatically open with the selected file.
 
+### Opening a decompiled folder
+
+Use **File → Open → Folder** (Ctrl+O on Windows) to browse and edit a directory and its subfolders. To rebuild an Apktool project, select the root folder containing `apktool.yml`, or choose **File → Open → Apktool project** and select that file. Build is disabled for folders without `apktool.yml`.
+
+### Configuring Java and JADX
+
+In **Settings → Binaries**, select the Java executable, or leave the field blank to check `JAVA_HOME` and then `PATH`. For JADX 1.5.3, use Java 11 or newer. On Windows, select `bin\java.exe` from your Java installation and `bin\jadx.bat` from the JADX distribution. Enter paths without surrounding quotes, even when they contain spaces. Saving settings refreshes the tool versions.
+
 ### Building
 
 #### Requirements
@@ -87,6 +95,16 @@ Please head over to [Releases](https://github.com/vaibhavpandeyvpz/apkstudio/rel
 The executable will be located at:
 - **Windows**: `build/bin/Release/ApkStudio.exe`
 - **Linux/macOS**: `build/bin/ApkStudio` (or `build/bin/ApkStudio.app` on macOS)
+
+#### Regression tests
+
+With Qt Test installed and the Qt runtime on your search path, run:
+
+```bash
+cmake -S . -B build -DBUILD_TESTING=ON
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
 
 #### CI/CD
 

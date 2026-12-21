@@ -30,7 +30,7 @@ void VersionResolveWorker::resolve()
             qDebug() << "Java returned" << result.output[0];
 #endif
             QRegularExpression regexp(REGEXP_JAVA_VERSION);
-            QRegularExpressionMatch match = regexp.match(result.output[0]);
+            QRegularExpressionMatch match = regexp.match(result.output.join('\n'));
             if (match.hasMatch()) {
                 emit versionResolved("java", match.captured(1));
                 found = true;
@@ -67,43 +67,20 @@ void VersionResolveWorker::resolve()
 #ifdef QT_DEBUG
     qDebug() << "Using 'jadx' from" << ProcessUtils::jadxExe();
 #endif
-    found = false;
     const QString jadx = ProcessUtils::jadxExe();
-    if (!jadx.isEmpty()) {
-#ifdef QT_DEBUG
-        qDebug() << "Attempting to get JADX version from:" << jadx;
-#endif
-        ProcessResult result = ProcessUtils::runCommand(jadx, QStringList() << "--version");
-#ifdef QT_DEBUG
-        qDebug() << "Jadx returned code" << result.code;
-        qDebug() << "Jadx output lines:" << result.output.size();
-        for (int i = 0; i < result.output.size(); ++i) {
-            qDebug() << "  Output[" << i << "]:" << result.output[i];
+    QString jadxVersion;
+    if (!jadx.isEmpty() && !java.isEmpty()) {
+        const auto result = ProcessUtils::runCommand(jadx, {"--version"}, 30);
+        if (result.code == 0) {
+            // JVM options and warnings can precede the version on stderr.
+            for (const QString &line : result.output) {
+                if (!line.trimmed().isEmpty()) {
+                    jadxVersion = line.trimmed();
+                }
+            }
         }
-        qDebug() << "Jadx error lines:" << result.error.size();
-        for (int i = 0; i < result.error.size(); ++i) {
-            qDebug() << "  Error[" << i << "]:" << result.error[i];
-        }
-#endif
-        if ((result.code == 0) && !result.output.isEmpty()) {
-#ifdef QT_DEBUG
-            qDebug() << "Jadx returned" << result.output.first();
-#endif
-            emit versionResolved("jadx", result.output.first().trimmed());
-            found = true;
-        } else {
-#ifdef QT_DEBUG
-            qDebug() << "Jadx version check failed - code:" << result.code << "output empty:" << result.output.isEmpty();
-#endif
-        }
-    } else {
-#ifdef QT_DEBUG
-        qDebug() << "JADX executable path is empty";
-#endif
     }
-    if (!found) {
-        emit versionResolved("jadx", QString());
-    }
+    emit versionResolved("jadx", jadxVersion);
 #ifdef QT_DEBUG
     qDebug() << "Using 'adb' from" << ProcessUtils::adbExe();
 #endif

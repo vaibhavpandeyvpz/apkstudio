@@ -283,3 +283,17 @@ else()
     )
 endif()
 
+option(BUILD_TESTING "Build APK Studio regression tests" OFF)
+if(BUILD_TESTING)
+    enable_testing()
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(ProcessTests
+        tests/processtests.cpp
+        sources/adbinstallworker.cpp
+        sources/processutils.cpp
+    )
+    target_include_directories(ProcessTests PRIVATE sources)
+    target_link_libraries(ProcessTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME ProcessTests COMMAND ProcessTests)
+endif()
+

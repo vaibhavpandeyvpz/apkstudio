@@ -79,6 +79,8 @@ private:
     QLabel *m_StatusCursor;
     QLabel *m_StatusMessage;
     QTabWidget *m_TabEditors;
+    QMap<QString, QString> m_UpdatedVersions;
+    int m_VersionCheck = 0;
     QWidget *buildCentralWidget();
     QDockWidget *buildConsoleDock();
     QDockWidget *buildFilesDock();
@@ -88,6 +90,9 @@ private:
     QStatusBar *buildStatusBar(const QMap<QString, QString> &versions);
     int findTabIndex(const QString& path);
     QStringList getProjectRoots();
+    QString activeProjectFolder() const;
+    void updateBuildActions();
+    void refreshToolVersions();
 private slots:
     void handleActionAbout();
     void handleActionApk();

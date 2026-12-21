@@ -79,12 +79,11 @@ QLayout *BinarySettingsWidget::buildForm()
     m_EditApktoolJar->setText(settings.value("apktool_jar").toString());
     m_CheckAapt2->setChecked(settings.value("use_aapt2", true).toBool());
     m_EditJadxExe->setText(settings.value("jadx_exe").toString());
-    auto java = settings.value("java_exe").toString();
-    if (java.isEmpty()) {
-        m_EditJavaExe->setText(ProcessUtils::javaExe());
-    } else {
-        m_EditJavaExe->setText(java);
-    }
+    // Keep automatic discovery dynamic when saving unrelated settings.
+    m_EditJavaExe->setText(settings.value("java_exe").toString());
+    m_EditJavaExe->setPlaceholderText(QDir::toNativeSeparators(ProcessUtils::javaExe()));
+    m_EditJavaExe->setToolTip(tr("Choose a Java executable (Java 11 or newer for JADX), or leave blank to use JAVA_HOME or PATH."));
+    m_EditJadxExe->setPlaceholderText(QDir::toNativeSeparators(ProcessUtils::jadxExe()));
     m_EditUberApkSignerJar->setText(settings.value("uas_jar").toString());
     m_SpinJavaHeap->setValue(ProcessUtils::javaHeapSize());
     return layout;
@@ -129,7 +128,7 @@ void BinarySettingsWidget::handleBrowseJadx()
 #endif
                                                       m_EditJadxExe->text()
 #ifdef Q_OS_WIN
-                                                      , tr("Windows Batch File(s) (*.bat)")
+                                                      , tr("Windows launchers (*.bat *.cmd *.exe)")
 #endif
                                                       );
     if (!path.isEmpty()) {

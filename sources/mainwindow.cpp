@@ -48,8 +48,6 @@
 #include "signingconfigdialog.h"
 #include "sourcecodeedit.h"
 
-#define CODE_RESTART 60600
-
 #define COLOR_CODE 0x2ad2c9
 #define COLOR_COMMAND 0xd0d2d3
 #define COLOR_OUTPUT 0xffffff
@@ -58,9 +56,9 @@
 #define IMAGE_EXTENSIONS "gif|jpeg|jpg|png"
 #define TEXT_EXTENSIONS "java|html|properties|smali|txt|xml|yaml|yml"
 
-#define URL_CONTRIBUTE "https://github.com/HarryDotMYx/apkstudio"
+#define URL_CONTRIBUTE "https://github.com/vaibhavpandeyvpz/apkstudio"
 #define URL_DOCUMENTATION "https://vaibhavpandey.com/apkstudio/"
-#define URL_ISSUES "https://github.com/HarryDotMYx/apkstudio/issues"
+#define URL_ISSUES URL_CONTRIBUTE "/issues"
 #define URL_THANKS "https://forum.xda-developers.com/showthread.php?t=2493107"
 
 #define WINDOW_WIDTH 800
@@ -111,7 +109,7 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
     QTimer::singleShot(500, this, &MainWindow::checkAndInstallDesktopFile);
 #endif
     
-    QTimer::singleShot(500, [=] {
+    QTimer::singleShot(500, this, [this, versions] {
         QSettings settings;
         const QStringList files = settings.value("open_files").toStringList();
         foreach (const QString &file, files) {
@@ -119,62 +117,41 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
                 openFile(file);
             }
         }
-        // A version command can fail because one of the tool's dependencies is
-        // missing (JADX, Apktool and UAS all need Java).  Treating that as a
-        // missing executable caused an already installed tool to be downloaded
-        // again on every restart.
-        const auto isInstalled = [](const QString &binary) {
-            if (binary == "java") return !ProcessUtils::javaExe().isEmpty();
-            if (binary == "apktool") return !ProcessUtils::apktoolJar().isEmpty();
-            if (binary == "jadx") return !ProcessUtils::jadxExe().isEmpty();
-            if (binary == "adb") return !ProcessUtils::adbExe().isEmpty();
-            if (binary == "uas") return !ProcessUtils::uberApkSignerJar().isEmpty();
-            return true;
-        };
-
-        bool missing = false;
-        foreach (const QString &binary, versions.keys()) {
-            if (!isInstalled(binary)) {
-#ifdef QT_DEBUG
-                qDebug() << binary << "is missing";
-#endif
-                missing = true;
-                break;
+        // A failed version probe can mean an incompatible Java runtime.
+        // Offer downloads only for missing tools, with Java first.
+        QList<ToolDownloadWorker::ToolType> missing;
+        QStringList names;
+        const auto check = [&](const QString &key, const QString &path,
+                               ToolDownloadWorker::ToolType tool, const QString &name) {
+            if (versions.contains(key) && path.isEmpty()) {
+                missing << tool;
+                names << name;
             }
+        };
+        check("java", ProcessUtils::javaExe(), ToolDownloadWorker::Java, tr("Java"));
+        check("apktool", ProcessUtils::apktoolJar(), ToolDownloadWorker::Apktool, tr("Apktool"));
+        check("jadx", ProcessUtils::jadxExe(), ToolDownloadWorker::Jadx, tr("JADX"));
+        check("adb", ProcessUtils::adbExe(), ToolDownloadWorker::Adb, tr("ADB"));
+        check("uas", ProcessUtils::uberApkSignerJar(), ToolDownloadWorker::UberApkSigner, tr("Uber APK Signer"));
+        if (missing.isEmpty()) {
+            return;
         }
-        if (missing) {
-            QMessageBox msgBox(this);
-            msgBox.setWindowTitle(tr("Requirements"));
-            msgBox.setText(tr("One or more required 3rd-party binaries are missing."));
-            msgBox.setInformativeText(tr("Would you like to download them automatically or configure manually?"));
-            QPushButton *downloadButton = msgBox.addButton(tr("Download"), QMessageBox::AcceptRole);
-            QPushButton *settingsButton = msgBox.addButton(tr("Settings"), QMessageBox::ActionRole);
-            msgBox.addButton(tr("Cancel"), QMessageBox::RejectRole);
-            
-            int result = msgBox.exec();
-            if (msgBox.clickedButton() == downloadButton) {
-                // Download all missing tools
-                QList<ToolDownloadWorker::ToolType> toolsToDownload;
-                // Keep dependencies first; QMap::keys() is alphabetical and
-                // previously placed Java after JADX.
-                if (!isInstalled("java")) toolsToDownload.append(ToolDownloadWorker::Java);
-                if (!isInstalled("apktool")) toolsToDownload.append(ToolDownloadWorker::Apktool);
-                if (!isInstalled("jadx")) toolsToDownload.append(ToolDownloadWorker::Jadx);
-                if (!isInstalled("adb")) toolsToDownload.append(ToolDownloadWorker::Adb);
-                if (!isInstalled("uas")) toolsToDownload.append(ToolDownloadWorker::UberApkSigner);
-                
-                if (!toolsToDownload.isEmpty()) {
-                    ToolDownloadDialog downloadDialog(toolsToDownload, this);
-                    if (downloadDialog.exec() == QDialog::Accepted && downloadDialog.wasSuccessful()) {
-                        // ProcessUtils reads QSettings on every call, so the new
-                        // paths are immediately available. Avoid rebuilding a
-                        // QApplication in-process solely to refresh version text.
-                        statusBar()->showMessage(tr("Required tools installed successfully."), 5000);
-                    }
-                }
-            } else if (msgBox.clickedButton() == settingsButton) {
-                // Settings
-                (new SettingsDialog(1, this))->exec();
+
+        QMessageBox msgBox(this);
+        msgBox.setWindowTitle(tr("Requirements"));
+        msgBox.setText(tr("Missing tools: %1").arg(names.join(", ")));
+        msgBox.setInformativeText(tr("Download the missing tools or configure their paths in Settings."));
+        auto downloadButton = msgBox.addButton(tr("Download"), QMessageBox::AcceptRole);
+        auto settingsButton = msgBox.addButton(tr("Settings"), QMessageBox::ActionRole);
+        msgBox.addButton(tr("Cancel"), QMessageBox::RejectRole);
+        msgBox.exec();
+        if (msgBox.clickedButton() == downloadButton) {
+            ToolDownloadDialog downloadDialog(missing, this);
+            downloadDialog.exec();
+            refreshToolVersions();
+        } else if (msgBox.clickedButton() == settingsButton) {
+            if ((new SettingsDialog(1, this))->exec() == QDialog::Accepted) {
+                refreshToolVersions();
             }
         }
     });
@@ -299,6 +276,13 @@ QMenuBar *MainWindow::buildMenuBar()
     auto open = file->addMenu(tr("Open"));
     open->addAction(tr("APK"), this, &MainWindow::handleActionApk, QKeySequence::New);
     open->addAction(tr("Folder"), this, &MainWindow::handleActionFolder, QKeySequence::Open);
+    open->addAction(tr("Apktool project..."), this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, tr("Open Apktool project"),
+            QSettings().value("open_project").toString(), tr("Apktool project (apktool.yml)"));
+        if (!path.isEmpty()) {
+            openProject(QFileInfo(path).absolutePath());
+        }
+    });
     open->addSeparator();
     open->addAction(tr("File"), this, &MainWindow::handleActionFile);
     file->addSeparator();
@@ -412,6 +396,7 @@ QDockWidget *MainWindow::buildProjectsDock()
     m_ProjectsTree->setSelectionBehavior(QAbstractItemView::SelectItems);
     m_ProjectsTree->setSelectionMode(QAbstractItemView::SingleSelection);
     m_ProjectsTree->setSortingEnabled(false);
+    connect(m_ProjectsTree, &QTreeWidget::currentItemChanged, this, &MainWindow::updateBuildActions);
     connect(m_ProjectsTree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::handleTreeContextMenu);
     connect(m_ProjectsTree, &QTreeWidget::doubleClicked, this, &MainWindow::handleTreeDoubleClicked);
     connect(m_ProjectsTree->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::handleTreeSelectionChanged);
@@ -436,7 +421,25 @@ QStatusBar *MainWindow::buildStatusBar(const QMap<QString, QString> &versions)
     statusbar->addPermanentWidget(buildSeparator());
     statusbar->addPermanentWidget(new QLabel(tr("Apktool").append(": ").append(versions["apktool"]), this));
     statusbar->addPermanentWidget(buildSeparator());
-    statusbar->addPermanentWidget(new QLabel(tr("Jadx").append(": ").append(versions["jadx"]), this));
+    QString jadx = versions.value("jadx");
+    QString hint;
+    if (jadx.isEmpty() && !ProcessUtils::jadxExe().isEmpty()) {
+        const QString java = versions.value("java");
+        const int index = java.startsWith("1.") ? 1 : 0;
+        const int major = java.section('.', index, index).toInt();
+        if (major > 0 && major < 11) {
+            jadx = tr("Needs Java 11+");
+            hint = tr("JADX failed to start with Java %1. Select Java 11 or newer in Settings > Binaries.").arg(java);
+        } else {
+            jadx = tr("Unavailable");
+            hint = tr("JADX failed its version check. Check the Java and JADX paths in Settings > Binaries.");
+        }
+        m_EditConsole->setTextColor(QColor(COLOR_ERROR));
+        m_EditConsole->append(hint);
+    }
+    auto jadxLabel = new QLabel(tr("JADX: %1").arg(jadx), this);
+    jadxLabel->setToolTip(hint);
+    statusbar->addPermanentWidget(jadxLabel);
     statusbar->addPermanentWidget(buildSeparator());
     statusbar->addPermanentWidget(new QLabel(tr("ADB").append(": ").append(versions["adb"]), this));
     statusbar->addPermanentWidget(buildSeparator());
@@ -562,14 +565,34 @@ void MainWindow::openApkFile(const QString &apkPath)
         dialog->deleteLater();
 }
 
+QString MainWindow::activeProjectFolder() const
+{
+    auto item = m_ProjectsTree->currentItem();
+    while (item && item->parent()) {
+        item = item->parent();
+    }
+    return item ? item->data(0, Qt::UserRole + 2).toString() : QString();
+}
+
+static bool canBuildProject(const QString &folder)
+{
+    return !folder.isEmpty() && QFileInfo(QDir(folder).filePath("apktool.yml")).isFile();
+}
+
+void MainWindow::updateBuildActions()
+{
+    const bool enabled = canBuildProject(activeProjectFolder());
+    m_ActionBuild1->setEnabled(enabled);
+    m_ActionBuild2->setEnabled(enabled);
+}
+
 void MainWindow::handleActionBuild()
 {
-    auto active = m_ProjectsTree->currentItem();
-    if (!active) {
-        active = m_ProjectsTree->topLevelItem(0);
-    }
-    while (active->data(0, Qt::UserRole + 1).toInt() != Project) {
-        active = active->parent();
+    const QString folder = activeProjectFolder();
+    if (!canBuildProject(folder)) {
+        updateBuildActions();
+        QMessageBox::information(this, tr("Build"), tr("Select a project folder containing apktool.yml."));
+        return;
     }
     QSettings settings;
     auto appt2 = settings.value("use_aapt2", true).toBool();
@@ -588,7 +611,7 @@ void MainWindow::handleActionBuild()
     }
     
     auto thread = new QThread();
-    auto worker = new ApkRecompileWorker(active->data(0, Qt::UserRole + 2).toString(), appt2, extraArguments);
+    auto worker = new ApkRecompileWorker(folder, appt2, extraArguments);
     worker->moveToThread(thread);
     connect(worker, &ApkRecompileWorker::recompileFailed, this, &MainWindow::handleRecompileFailed);
     connect(worker, &ApkRecompileWorker::recompileFinished, this, &MainWindow::handleRecompileFinished);
@@ -689,17 +712,10 @@ void MainWindow::handleActionFindInFiles()
 
 void MainWindow::handleActionFolder()
 {
-    QSettings settings;
-    const QString project = settings.value("open_project").toString();
-    const QString path = QFileDialog::getOpenFileName(this,
-                                                      tr("Browse folder (apktool.yml)"),
-                                                      project,
-                                                      tr("Apktool Project File(s) (apktool.yml)"));
-#ifdef QT_DEBUG
-    qDebug() << "User selected to open" << path;
-#endif
-    if (!path.isEmpty()) {
-        openProject(QFileInfo(path).dir().absolutePath());
+    const QString folder = QFileDialog::getExistingDirectory(this, tr("Open folder"),
+        QSettings().value("open_project").toString());
+    if (!folder.isEmpty()) {
+        openProject(folder);
     }
 }
 
@@ -862,7 +878,36 @@ void MainWindow::handleActionSayThanks()
 
 void MainWindow::handleActionSettings()
 {
-    (new SettingsDialog(0, this))->exec();
+    if ((new SettingsDialog(0, this))->exec() == QDialog::Accepted) {
+        refreshToolVersions();
+    }
+}
+
+void MainWindow::refreshToolVersions()
+{
+    // Keep the UI responsive while the tools start. A newer settings save
+    // takes precedence over any checks still in flight.
+    const int check = ++m_VersionCheck;
+    m_UpdatedVersions.clear();
+    auto thread = new QThread;
+    auto worker = new VersionResolveWorker;
+    worker->moveToThread(thread);
+    connect(thread, &QThread::started, worker, &VersionResolveWorker::resolve);
+    connect(worker, &VersionResolveWorker::versionResolved, this,
+            [this, check](const QString &key, const QString &version) {
+        if (check == m_VersionCheck) {
+            m_UpdatedVersions.insert(key, version);
+        }
+    });
+    connect(worker, &VersionResolveWorker::finished, this, [this, check] {
+        if (check == m_VersionCheck) {
+            setStatusBar(buildStatusBar(m_UpdatedVersions));
+        }
+    });
+    connect(worker, &VersionResolveWorker::finished, thread, &QThread::quit);
+    connect(thread, &QThread::finished, worker, &QObject::deleteLater);
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start();
 }
 
 void MainWindow::handleActionSign()
@@ -940,14 +985,14 @@ void MainWindow::handleCommandFinished(const ProcessResult &result)
 
 void MainWindow::handleCommandStarting(const QString &exe, const QStringList &args)
 {
-    QString line = "$ " + exe;
+    QString line = exe.contains(' ') ? "$ \"" + exe + "\"" : "$ " + exe;
     foreach (auto arg, args) {
         QString argument(arg);
         if (arg.contains(' ')) {
             argument.prepend('"');
             argument.append('"');
         }
-        line.append(' ' + arg);
+        line.append(' ' + argument);
     }
     m_EditConsole->setTextColor(QColor(COLOR_COMMAND));
     m_EditConsole->append(line.trimmed());
@@ -1336,8 +1381,9 @@ void MainWindow::handleTreeContextMenu(const QPoint &point)
         });
 #endif
         menu.addSeparator();
-        auto build = menu.addAction(tr("Build"));
-        connect(build, &QAction::triggered, this, &MainWindow::handleActionBuild);
+        m_ProjectsTree->setCurrentItem(item);
+        updateBuildActions();
+        menu.addAction(m_ActionBuild1);
         if (path.endsWith(".apk")) {
             menu.addSeparator();
             auto install = menu.addAction(tr("Install"));
@@ -1350,6 +1396,7 @@ void MainWindow::handleTreeContextMenu(const QPoint &point)
             auto refresh = menu.addAction(tr("Refresh"));
             connect(refresh, &QAction::triggered, [=] {
                 reloadChildren(item);
+                updateBuildActions();
             });
         }
     } else {
@@ -1479,16 +1526,20 @@ void MainWindow::openProject(const QString &folder, const bool last)
     settings.setValue("open_project", folder);
     settings.sync();
     QFileInfo info(folder);
-    QTreeWidgetItem *item = new QTreeWidgetItem(m_ProjectsTree);
+    QTreeWidgetItem *item = new QTreeWidgetItem;
     item->setData(0, Qt::UserRole + 1, Project);
     item->setData(0, Qt::UserRole + 2, folder);
     item->setIcon(0, m_FileIconProvider.icon(info));
     item->setText(0, info.fileName());
     reloadChildren(item);
-    m_ProjectsTree->addTopLevelItem(item);
+    m_ProjectsTree->insertTopLevelItem(0, item);
     m_ProjectsTree->expandItem(item);
-    m_ActionBuild1->setEnabled(true);
-    m_ActionBuild2->setEnabled(true);
+    m_ProjectsTree->setCurrentItem(item);
+    if (!canBuildProject(folder)) {
+        statusBar()->showMessage(tr("Folder opened for editing. Building requires apktool.yml in the project root."), 8000);
+    } else {
+        statusBar()->clearMessage();
+    }
     QDir dir(folder);
     if (!last) {
         const QString manifest = dir.filePath("AndroidManifest.xml");
@@ -1501,12 +1552,14 @@ void MainWindow::openProject(const QString &folder, const bool last)
 
 void MainWindow::reloadChildren(QTreeWidgetItem *item)
 {
-    while (item->childCount()) {
-        qDeleteAll(item->takeChildren());
-    }
+    qDeleteAll(item->takeChildren());
     QDir dir(item->data(0, Qt::UserRole + 2).toString());
+    const QFileInfo directory(dir.absolutePath());
+    if (item->parent() && (directory.isSymLink() || directory.isJunction())) {
+        return;
+    }
     if (dir.exists()) {
-        QFileInfoList files = dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::DirsFirst);
+        QFileInfoList files = dir.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot, QDir::DirsFirst);
         foreach (auto info, files) {
             QTreeWidgetItem *child = new QTreeWidgetItem(item);
             child->setData(0, Qt::UserRole + 1, info.isDir() ? Folder : File);
@@ -1517,7 +1570,6 @@ void MainWindow::reloadChildren(QTreeWidgetItem *item)
                     .arg(QDir::toNativeSeparators(info.filePath()))
                     .arg(QLocale::system().formattedDataSize(info.size(), 2, QLocale::DataSizeTraditionalFormat));
             child->setToolTip(0, tooltip);
-            item->addChild(child);
             if (info.isDir()) {
                 reloadChildren(child);
             }

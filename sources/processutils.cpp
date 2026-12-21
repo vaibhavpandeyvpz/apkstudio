@@ -1,10 +1,11 @@
 #include <QDebug>
 #include <QDir>
-#include <QFile>
+#include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QStandardPaths>
 #include "processutils.h"
 
 #define REGEXP_CRLF "[\\r\\n]"
@@ -53,7 +54,7 @@ QString ProcessUtils::adbExe()
 {
     QSettings settings;
     QString exe = settings.value("adb_exe").toString();
-    if (!exe.isEmpty() && QFile::exists(exe)) {
+    if (!exe.isEmpty() && QFileInfo(exe).isFile()) {
         return exe;
     }
     QString name("adb");
@@ -67,47 +68,53 @@ QString ProcessUtils::apktoolJar()
 {
     QSettings settings;
     const QString jar = settings.value("apktool_jar").toString();
-    return (!jar.isEmpty() && QFile::exists(jar)) ? jar : QString();
+    return (!jar.isEmpty() && QFileInfo(jar).isFile()) ? jar : QString();
 }
 
 QString ProcessUtils::findInPath(const QString &exe)
 {
-    auto result = runCommand(
-#ifdef Q_OS_WIN
-                "where",
-#else
-                "which",
-#endif
-                QStringList(exe));
-    if ((result.code == 0) && (result.output.count() >= 1)) {
-        auto location = result.output.first();
-#ifdef QT_DEBUG
-        qDebug() << exe << "found at" << location;
-#endif
-        return location;
-    }
-    return QString();
+    return QStandardPaths::findExecutable(exe);
 }
 
 QString ProcessUtils::jadxExe()
 {
     QSettings settings;
-    QString exe = settings.value("jadx_exe").toString();
-    return (!exe.isEmpty() && QFile::exists(exe)) ? exe : QString();
+    const QString exe = settings.value("jadx_exe").toString();
+    if (QFileInfo(exe).isFile()) {
+        return exe;
+    }
+#ifdef Q_OS_WIN
+    for (const QString &name : QStringList{"jadx.bat", "jadx.cmd", "jadx.exe"}) {
+        const QString path = findInPath(name);
+        if (!path.isEmpty()) {
+            return path;
+        }
+    }
+    return QString();
+#else
+    return findInPath("jadx");
+#endif
 }
 
 QString ProcessUtils::javaExe()
 {
     QSettings settings;
-    QString exe;
-    exe = settings.value("java_exe").toString();
-    if (!exe.isEmpty() && QFile::exists(exe)) {
+    const QString exe = settings.value("java_exe").toString();
+    if (QFileInfo(exe).isFile()) {
         return exe;
     }
-    QString name("java");
 #ifdef Q_OS_WIN
-    name.append(".exe");
+    const QString name = "java.exe";
+#else
+    const QString name = "java";
 #endif
+    const QString home = qEnvironmentVariable("JAVA_HOME");
+    if (!home.isEmpty()) {
+        const QFileInfo candidate(QDir(home).filePath("bin/" + name));
+        if (candidate.isFile() && candidate.isExecutable()) {
+            return candidate.absoluteFilePath();
+        }
+    }
     return findInPath(name);
 }
 
@@ -125,100 +132,52 @@ ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &ar
     ProcessOutput::instance()->emitCommandStarting(exe, redactSensitiveArguments(args));
     QProcess process;
     process.setProcessChannelMode(QProcess::MergedChannels);
-    
-#ifdef Q_OS_WIN
-    // On Windows, .bat and .cmd files need to be executed through cmd.exe
-    QString actualExe = exe;
-    QStringList actualArgs = args;
-    QString workingDir;
-    
-    if (exe.endsWith(".bat", Qt::CaseInsensitive) || exe.endsWith(".cmd", Qt::CaseInsensitive)) {
-        // Wrap .bat/.cmd files with cmd.exe /c
-        // Syntax: cmd.exe /c "path\to\file.bat" arg1 arg2
-        // Also set working directory to the batch file's directory so it can find relative paths
-        QFileInfo fileInfo(exe);
-        workingDir = fileInfo.absolutePath();
-        actualExe = "cmd.exe";
-        // Correct order: /c first, then batch file path, then arguments
-        // QProcess will handle quoting automatically, so don't add quotes manually
-        actualArgs.prepend(exe);  // Put the batch file path (QProcess handles quoting)
-        actualArgs.prepend("/c"); // Then /c before the batch file
-#ifdef QT_DEBUG
-        qDebug() << "Wrapping .bat/.cmd file with cmd.exe:" << actualExe << actualArgs;
-        qDebug() << "Setting working directory to:" << workingDir;
-#endif
-    }
-    
-    if (!workingDir.isEmpty()) {
-        process.setWorkingDirectory(workingDir);
-    }
-    
-    // Set JAVA_HOME for all commands when Java location is known
-    // But skip if we're searching for java itself (which/where commands)
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    QString javaPath;
-    if (actualExe != "which" && actualExe != "where") {
-        javaPath = ProcessUtils::javaExe(); // Get Java path from settings
-    }
-    if (!javaPath.isEmpty()) {
-        QFileInfo javaInfo(javaPath);
-        QString javaHome = javaInfo.absolutePath();
-        // Go up one level from bin to get JAVA_HOME
-        if (javaHome.endsWith("/bin") || javaHome.endsWith("\\bin")) {
-            QDir javaDir(javaHome);
-            javaDir.cdUp();
-            javaHome = javaDir.absolutePath();
+    const QString java = javaExe();
+    if (!java.isEmpty()) {
+        // Oracle's javapath launcher works on PATH but is not a Java home.
+        QDir bin(QFileInfo(java).canonicalPath());
+        const QString path = QDir::toNativeSeparators(bin.absolutePath());
+        env.insert("PATH", path + QDir::listSeparator() + env.value("PATH"));
+        if (bin.dirName().compare("bin", Qt::CaseInsensitive) == 0 && bin.cdUp()) {
+            env.insert("JAVA_HOME", QDir::toNativeSeparators(bin.absolutePath()));
+        } else {
+            env.remove("JAVA_HOME");
         }
-        env.insert("JAVA_HOME", javaHome);
-        // Also add java bin to PATH
-        QString currentPath = env.value("PATH");
-        QString javaBinPath = javaInfo.absolutePath();
-        if (!currentPath.contains(javaBinPath, Qt::CaseInsensitive)) {
-            env.insert("PATH", javaBinPath + ";" + currentPath);
-        }
-#ifdef QT_DEBUG
-        qDebug() << "Setting JAVA_HOME to:" << javaHome;
-        qDebug() << "Adding to PATH:" << javaBinPath;
-#endif
     }
-    process.setProcessEnvironment(env);
-    
-    process.start(actualExe, actualArgs, QIODevice::ReadOnly);
-#else
-    // Set JAVA_HOME for all commands when Java location is known
-    // But skip if we're searching for java itself (which/where commands)
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    QString javaPath;
-    if (exe != "which" && exe != "where") {
-        javaPath = ProcessUtils::javaExe(); // Get Java path from settings
-    }
-    if (!javaPath.isEmpty()) {
-        QFileInfo javaInfo(javaPath);
-        QString javaHome = javaInfo.absolutePath();
-        // Go up one level from bin to get JAVA_HOME
-        if (javaHome.endsWith("/bin")) {
-            QDir javaDir(javaHome);
-            javaDir.cdUp();
-            javaHome = javaDir.absolutePath();
-        }
-        env.insert("JAVA_HOME", javaHome);
-        // Also add java bin to PATH
-        QString currentPath = env.value("PATH");
-        QString javaBinPath = javaInfo.absolutePath();
-        if (!currentPath.contains(javaBinPath, Qt::CaseInsensitive)) {
-            env.insert("PATH", javaBinPath + ":" + currentPath);
-        }
-#ifdef QT_DEBUG
-        qDebug() << "Setting JAVA_HOME to:" << javaHome;
-        qDebug() << "Adding to PATH:" << javaBinPath;
-#endif
-    }
-    process.setProcessEnvironment(env);
-    
-    process.start(exe, args, QIODevice::ReadOnly);
-#endif
-    
+
     ProcessResult result;
+#ifdef Q_OS_WIN
+    if (exe.endsWith(".bat", Qt::CaseInsensitive) || exe.endsWith(".cmd", Qt::CaseInsensitive)) {
+        // cmd /s strips the outer quotes. Expand each quoted value only once
+        // so spaces, shell metacharacters and literal %VAR% in paths survive.
+        const QFileInfo script(exe);
+        QStringList values{QDir::toNativeSeparators(script.absoluteFilePath())};
+        values.append(args);
+        QStringList command;
+        for (int i = 0; i < values.size(); ++i) {
+            const QString &value = values.at(i);
+            if (value.contains('"') || value.contains('\r') || value.contains('\n') || value.contains(QChar::Null)) {
+                result.code = -1;
+                result.error << QObject::tr("Invalid character in a Windows batch argument.");
+                ProcessOutput::instance()->emitCommandFinished(result);
+                return result;
+            }
+            const QString key = QString("APKSTUDIO_ARG_%1").arg(i);
+            env.insert(key, value);
+            command << "\"%" + key + "%\"";
+        }
+        process.setWorkingDirectory(script.absolutePath());
+        process.setProgram(QDir(qEnvironmentVariable("SystemRoot")).filePath("System32/cmd.exe"));
+        process.setNativeArguments("/d /v:off /s /c \"" + command.join(' ') + "\"");
+    } else
+#endif
+    {
+        process.setProgram(exe);
+        process.setArguments(args);
+    }
+    process.setProcessEnvironment(env);
+    process.start(QIODevice::ReadOnly);
     if (process.waitForStarted(timeout * 1000)) {
         if (!process.waitForFinished(timeout * 1000)) {
             process.kill();
@@ -227,13 +186,11 @@ ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &ar
         } else {
             result.code = process.exitCode();
         }
-        QString error(process.readAllStandardError());
-        QString output(process.readAllStandardOutput());
-        QRegularExpression crlf(REGEXP_CRLF);
-        result.error = error.split(crlf, Qt::SkipEmptyParts);
-        result.output = output.split(crlf, Qt::SkipEmptyParts);
+        const QString output = QString::fromLocal8Bit(process.readAllStandardOutput());
+        result.output = output.split(QRegularExpression(REGEXP_CRLF), Qt::SkipEmptyParts);
     } else {
         result.code = -1;
+        result.error << process.errorString();
     }
     ProcessOutput::instance()->emitCommandFinished(result);
     return result;
@@ -243,5 +200,5 @@ QString ProcessUtils::uberApkSignerJar()
 {
     QSettings settings;
     const QString jar = settings.value("uas_jar").toString();
-    return (!jar.isEmpty() && QFile::exists(jar)) ? jar : QString();
+    return (!jar.isEmpty() && QFileInfo(jar).isFile()) ? jar : QString();
 }
