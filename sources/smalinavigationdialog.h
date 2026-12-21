@@ -18,7 +18,7 @@ public:
     explicit SmaliNavigationDialog(Smali::Lookup lookup, QWidget *parent);
     void showDiagnostics(const QList<Smali::Diagnostic> &problems);
     void showSymbols(const QString &path, const QString &source);
-    void search(const QString &root, const QHash<QString, QString> &buffers, const QString &symbol);
+    void search(const QString &root, const QHash<QString, QString> &buffers, const QString &symbol, const Smali::Overview &data = {});
     SearchMatch selectedMatch() const;
 private:
     void setMatches(const QList<SearchMatch> &matches, const QStringList &descriptions = {});
@@ -50,7 +50,7 @@ class CallHierarchyDialog : public QDialog
     Q_OBJECT
 public:
     CallHierarchyDialog(const QString &root, const QHash<QString, QString> &buffers,
-                        const QString &method, QWidget *parent);
+                        const QString &method, QWidget *parent, const Smali::Overview &data = {});
     SearchMatch selectedMatch() const;
 private:
     void expand(QTreeWidgetItem *item);

@@ -11,7 +11,7 @@ ToolDownloadDialog::ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType>
         const QMap<ToolDownloadWorker::ToolType, ToolDownloadWorker::Release> &releases)
     : QDialog(parent), m_Releases(releases), m_Tools(tools), m_CurrentToolIndex(0), m_Success(false), m_Cancelled(false), m_CurrentWorker(nullptr), m_CurrentThread(nullptr)
 {
-    setWindowTitle(tr("Downloading binaries"));
+    setWindowTitle(m_Releases.isEmpty() ? tr("Downloading binaries") : tr("Installing tool updates"));
     setModal(true);
     setMinimumWidth(500);
     setMinimumHeight(200);
@@ -47,6 +47,18 @@ ToolDownloadDialog::ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType>
     buttonLayout->addStretch();
     m_CancelButton = new QPushButton(tr("Cancel"), this);
     connect(m_CancelButton, &QPushButton::clicked, this, &ToolDownloadDialog::handleCancel);
+    m_Retry = new QPushButton(tr("Retry"), this);
+    m_Skip = new QPushButton(tr("Skip and continue"), this);
+    m_Retry->hide();
+    m_Skip->hide();
+    connect(m_Retry, &QPushButton::clicked, this, &ToolDownloadDialog::startNextDownload);
+    connect(m_Skip, &QPushButton::clicked, this, [this] {
+        m_Skipped << getToolName(m_Tools.at(m_CurrentToolIndex));
+        ++m_CurrentToolIndex;
+        startNextDownload();
+    });
+    buttonLayout->addWidget(m_Skip);
+    buttonLayout->addWidget(m_Retry);
     buttonLayout->addWidget(m_CancelButton);
     layout->addLayout(buttonLayout);
     
@@ -73,7 +85,13 @@ void ToolDownloadDialog::startNextDownload()
     }
     
     ToolDownloadWorker::ToolType tool = m_Tools[m_CurrentToolIndex];
+    m_CancelButton->setText(tr("Cancel"));
+    m_Retry->hide();
+    m_Skip->hide();
     QString toolName = getToolName(tool);
+    if (m_Releases.contains(tool)) {
+        toolName += ' ' + m_Releases.value(tool).version;
+    }
     
     m_ToolLabel->setText(tr("%1 (%2 of %3)...")
                          .arg(toolName)
@@ -106,6 +124,10 @@ void ToolDownloadDialog::startNextDownload()
         } else if (m_Advance) {
             m_Advance = false;
             startNextDownload();
+        } else if (m_CurrentToolIndex < m_Tools.size() && !m_Releases.isEmpty()) {
+            // Only offer another operation after the failed worker has stopped.
+            m_Retry->show();
+            m_Skip->setVisible(m_CurrentToolIndex + 1 < m_Tools.size());
         }
     });
     
@@ -140,10 +162,11 @@ void ToolDownloadDialog::handleFinished(const QString &path)
     } else {
         // All downloads complete
         m_CancelButton->setEnabled(false);
-        m_Success = true;
+        m_Success = m_Skipped.isEmpty();
         m_ProgressBar->setValue(100);
-        m_StatusLabel->setText(tr("All tools downloaded and installed successfully!"));
-        m_DetailLabel->setText(tr("Downloaded %1 tool(s)").arg(m_DownloadedPaths.size()));
+        m_StatusLabel->setText(m_Success ? tr("Installation complete.") : tr("Installation finished with skipped updates."));
+        m_DetailLabel->setText(m_Success ? tr("Installed %1 tool(s)").arg(m_DownloadedPaths.size())
+                                          : tr("Skipped %1. Previous versions are still selected.").arg(m_Skipped.join(", ")));
         m_ToolLabel->setText("");
         m_CancelButton->setText(tr("Close"));
     }
@@ -155,8 +178,9 @@ void ToolDownloadDialog::handleFailed(const QString &error)
     
     QString toolName = getToolName(m_Tools[m_CurrentToolIndex]);
     m_StatusLabel->setText(tr("Failed to download %1: %2").arg(toolName, error));
-    m_DetailLabel->setText(tr("Please download %1 manually from the settings page.").arg(toolName));
-    m_ProgressBar->setValue(0);
+    m_DetailLabel->setText(m_Releases.isEmpty() ? tr("Please download %1 manually from the settings page.").arg(toolName)
+        : tr("The previous version of %1 is still selected.").arg(toolName));
+    m_ProgressBar->setValue(m_CurrentToolIndex * 100 / m_Tools.size());
     m_CancelButton->setText(tr("Close"));
     // Do not allow the dialog (which owns the QThread) to be destroyed until
     // the worker's failure has also stopped that thread.

@@ -42,6 +42,9 @@ private:
     QLabel *m_DetailLabel;
     QLabel *m_ToolLabel;
     QPushButton *m_CancelButton;
+    QPushButton *m_Retry;
+    QPushButton *m_Skip;
+    QStringList m_Skipped;
     QList<QString> m_DownloadedPaths;
     bool m_Advance = false;
     bool m_Success;

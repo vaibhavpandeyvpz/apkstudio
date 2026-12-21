@@ -514,6 +514,9 @@ void SourceCodeEdit::applyAppearance()
 void SourceCodeEdit::setOverview(const Smali::Overview &overview, bool showCounts)
 {
     m_Overview = overview;
+    if (m_AnalysisTimer && !overview.root.isEmpty()) {
+        m_AnalysisTimer->start();
+    }
     m_Lenses.clear();
     if (m_ShowCounts != showCounts) {
         m_ShowCounts = showCounts;
@@ -543,7 +546,7 @@ QString SourceCodeEdit::hoverText(int line, int column) const
         return {};
     }
     const auto symbol = Smali::symbolAt(toPlainText(), line, column);
-    const auto match = m_Overview.definitions.value(symbol);
+    const auto match = m_Overview.definitions.value(m_Overview.resolve(symbol));
     if (match.filePath.isEmpty()) {
         return {};
     }
@@ -663,6 +666,22 @@ void SourceCodeEdit::completeSmali()
         m_Completer->popup()->hide();
         return;
     }
+    QStringList suggestions = m_LocalCompletions;
+    if (prefix.startsWith('L')) {
+        const auto instruction = before.simplified().section(' ', 0, 0);
+        const auto project = m_Overview.completions(prefix, instruction);
+        if (prefix.contains("->") && m_Overview.definitions.contains(prefix.section("->", 0, 0))) {
+            suggestions = project;
+        } else {
+            suggestions.append(project);
+        }
+        suggestions.removeDuplicates();
+        suggestions.sort();
+    }
+    auto model = static_cast<QStringListModel *>(m_Completer->model());
+    if (model->stringList() != suggestions) {
+        model->setStringList(suggestions);
+    }
     m_Completer->setCompletionPrefix(prefix);
     if (m_Completer->completionCount() == 0 ||
             (m_Completer->completionCount() == 1 && m_Completer->currentCompletion() == prefix)) {
@@ -678,11 +697,8 @@ void SourceCodeEdit::completeSmali()
 void SourceCodeEdit::analyzeSmali()
 {
     m_AnalysisTimer->stop();
-    const auto result = Smali::analyze(m_FilePath, toPlainText());
-    auto model = static_cast<QStringListModel *>(m_Completer->model());
-    if (model->stringList() != result.completions) {
-        model->setStringList(result.completions);
-    }
+    const auto result = Smali::analyze(m_FilePath, toPlainText(), m_Overview);
+    m_LocalCompletions = result.completions;
     m_Diagnostics = result.diagnostics;
     m_Underlines.clear();
     for (const auto &problem : m_Diagnostics) {

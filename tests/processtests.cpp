@@ -94,6 +94,46 @@ private slots:
     }
 #endif
 
+    void standaloneBuildOutput()
+    {
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+#ifdef Q_OS_WIN
+        const auto java = project.filePath("java.cmd");
+        writeExecutable(java, "@echo off\r\nexit /b 0\r\n");
+#else
+        const auto java = project.filePath("java");
+        writeExecutable(java, "#!/bin/sh\nexit 0\n");
+#endif
+        QSettings().setValue("java_exe", java);
+        QSettings().setValue("apktool_jar", java);
+        writeExecutable(project.filePath("apktool.yml"), "apkFileName: 'My app.apk'\n");
+        writeExecutable(project.filePath("dist/00-stale.apk"), "old");
+        const auto expected = project.filePath("dist/My app.apk");
+        writeExecutable(expected, "old");
+        QString output, error;
+        QVERIFY(!ApkRecompileWorker::build(project.path(), {}, output, error));
+        QVERIFY(output.isEmpty());
+        QCOMPARE(QFileInfo(expected).size(), 3);
+        QObject receiver;
+        connect(ProcessOutput::instance(), &ProcessOutput::commandStarting, &receiver,
+                [&](const QString &, const QStringList &args) {
+            QCOMPARE(args.count("-o"), 1);
+            writeExecutable(args.last(), "fresh");
+        });
+        QVERIFY(ApkRecompileWorker::build(project.path(), {}, output, error));
+        QCOMPARE(output, expected);
+        QCOMPARE(QFileInfo(expected).size(), 5);
+        QCOMPARE(QFileInfo(project.filePath("dist/00-stale.apk")).size(), 3);
+        QVERIFY(ApkRecompileWorker::build(project.path(), {"--output=out/release.apk"}, output, error));
+        QCOMPARE(output, project.filePath("out/release.apk"));
+        QVERIFY(!ApkRecompileWorker::build(project.path(), {"-o", "a.apk", "-ob.apk"}, output, error));
+        QVERIFY(!ApkRecompileWorker::build(project.path(), {"--output"}, output, error));
+        writeExecutable(project.filePath("apktool.yml"), "apkFileName: ../../outside.apk\n");
+        QCOMPARE(ApkRecompileWorker::outputPath(project.path(), {}, error),
+                 project.filePath("dist/" + QDir(project.path()).dirName() + ".apk"));
+    }
+
     void deployFreshOutput()
     {
         QTemporaryDir project;

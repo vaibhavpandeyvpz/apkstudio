@@ -33,11 +33,11 @@ Open-source, cross platform [Qt6](https://www.qt.io/) based IDE for reverse-engi
 - **Framework support** - Install and use manufacturer-specific framework files (e.g., HTC, LG, Samsung) with optional tagging for decompiling and recompiling APKs
 - **Command-line APK opening** - Open APK files directly from the file system via "Open with" context menu or command-line arguments
 - **Extra apktool arguments** - Provide additional command-line arguments (e.g., `--force-all`, `--no-res`) for decompile and recompile operations
-- **Smali editing** - Get completions and structural diagnostics directly in the editor
+- **Smali editing** - Get project-wide completions and Smali diagnostics directly in the editor
 - **Smali navigation** - Browse symbols, jump to definitions, find references and follow calls across DEX folders
 - **Build presets** - Save named build options and reuse them across projects
 - **Framework cache** - Preview and clear cached frameworks with confirmation
-- **Tool updates** - Get automatic notifications or check manually from Help
+- **Tool updates** - Check for upgrades and install selected tools from Help
 - **Java source options** - Choose JADX deobfuscation, show inconsistent code or pass additional JADX arguments
 - **Optional Git snapshot** - Start tracking changes from the first decode of a new project
 - **Search functionality** - Quick search in open files and project tree to find items by name
@@ -82,7 +82,7 @@ Open a `.smali` file and use **Navigate** or right-click in the editor. Completi
 
 | Command | Shortcut | What it does |
 | --- | --- | --- |
-| Complete Smali | Ctrl+Space | Suggest instructions, directives, labels and descriptors from the current file. |
+| Complete Smali | Ctrl+Space | Suggest local instructions and labels, project classes and inherited members. |
 | Toggle line comment | Ctrl+/ | Add or remove `#` on the current line or selected lines. |
 | Type hierarchy | Ctrl+Shift+T | Browse parents, interfaces, subclasses and implementers. |
 | Smali diagnostics | Ctrl+Shift+M | Filter issues and jump to the affected line. |
@@ -92,7 +92,7 @@ Open a `.smali` file and use **Navigate** or right-click in the editor. Completi
 | Find references | Shift+F12 | List uses of a class or member in the open project. |
 | Go back | Alt+Left | Return to the previous search or navigation position in an open tab. |
 
-For `Lpkg/Example;->run(I)V`, place the cursor on `Example` to look up the class or on `run` to look up that exact overload. Searches include unsaved edits and skip comments and quoted strings. Definition lookup expects the usual class filename (`Example.smali`) for files that are not open. It matches descriptors directly and does not resolve inherited members or external libraries.
+For `Lpkg/Example;->run(I)V`, place the cursor on `Example` to look up the class or on `run` to look up that exact overload. Searches include unsaved edits and skip comments and quoted strings. Member lookup walks superclasses and interfaces in the project. Inherited references count toward the declaring member. Overrides and overloads keep separate counts. External library definitions are available only when their Smali sources are present.
 
 Hover over a class, method or field to see its declaration and location. Click the reference count above a declaration to browse its uses. Toggle these hints under **View → Smali reference counts**. Counts include unsaved changes and refresh in the background.
 
@@ -100,13 +100,17 @@ The editor pairs parentheses, braces and quotes. Type an opening delimiter over 
 
 **Navigate → Go to launcher activity** opens the launcher's Smali class, following activity aliases. If there are multiple launchers, choose one from the list. If the source is unavailable, APK Studio opens the manifest declaration.
 
-Suggestions also appear as you type. Accept one with Enter or Tab, or dismiss it with Escape. The editor underlines malformed or duplicate declarations, missing method boundaries, invalid register declarations and unresolved branch labels. These checks cover common structural mistakes. Rebuild to run the full assembler.
+Type a class prefix such as `Lpkg/` or a member prefix such as `Lpkg/Example;->`. Suggestions include classes across DEX folders and filter members by instruction and static or instance access. Accept with Enter or Tab, or dismiss with Escape.
 
-For the call hierarchy, place the cursor on a method name or inside its body. Expand a caller or callee to follow further calls. Recursive paths stop at the repeated method. The hierarchy reads explicit Smali invocations, including unsaved edits. It cannot infer calls through reflection or runtime dispatch.
+Diagnostics check declarations, labels, register bounds, argument word counts (including wide parameters), return and result instructions, and field access. Checks against project declarations refresh as edits are processed. Rebuild to run the full assembler.
+
+For the call hierarchy, place the cursor on a method name or inside its body. Expand a caller or callee to follow further calls. Recursive paths stop at the repeated method. The hierarchy resolves inherited calls and marks alternative implementations of virtual and interface calls as **Possible**. The actual receiver is determined at runtime. Reflective calls are outside the scope of this view.
 
 ### Building and managing frameworks
 
 Choose **Project → Build** to start from the default options or a clean rebuild. You can force recompilation, enable debugging, skip bitmap optimization and supply extra arguments. Double-quote values containing spaces. **Save as...** creates or replaces a named preset in local settings. The last preset used for a build is remembered per project. One-time edits leave saved presets unchanged.
+
+**Output APK** previews the destination. By default the filename comes from `apkFileName` in `apktool.yml` under `dist`, with the project name as a fallback. Use `-o "out/My build.apk"` or `--output` to choose a different path. Relative paths start at the project root. A successful build replaces the chosen file and selects it in the project tree when available. A failed build leaves the previous APK intact.
 
 Use **Project → Build, sign and install...** (Ctrl+Shift+B) to choose build options and a device. Save any pending project edits when prompted. APK Studio signs the new build using your configured key or the default debug key, saves a new signed APK in `dist` and installs it on the selected device. Existing outputs are preserved. This command manages the output path, so omit `-o` and `--output` from extra arguments.
 
@@ -116,13 +120,15 @@ Choose **Cancel** in the progress dialog to stop a running tool and skip subsequ
 
 ### Checking for tool updates
 
-**Help → Check for tool updates...** compares detected versions against public releases for Apktool, JADX, Uber APK Signer, Android Platform Tools and the Microsoft OpenJDK build in the installed Java feature line. Select the tools to upgrade and choose **Install selected**. APK Studio stages each upgrade separately, checks the SHA-256 digest when supplied and verifies the tool version before switching paths. Previous installations remain available. Use the release link for tools marked **Manual download**.
+**Help → Check for tool updates...** compares detected versions against public releases for Apktool, JADX, Uber APK Signer, Android Platform Tools and the Microsoft OpenJDK build in the installed Java feature line. Choose individual upgrades or **Select all**, then **Install selected**. If an upgrade fails, retry it or skip to the next selected tool. APK Studio stages each upgrade separately, checks the SHA-256 digest when supplied and verifies the tool version before switching paths. Previous installations remain available. Use the release link for tools marked **Manual download**.
 
 Daily background checks are enabled by default. Turn them off under **Settings → Binaries → Updates**. Checks request public release information from GitHub, Google and Microsoft. Project files, local paths and installed version numbers stay on your computer.
 
 ### Import options
 
-In **Open APK**, enable **Decompile with JADX** to configure Java output. Use **JADX arguments** for extra flags and double-quote values containing spaces. The **Apktool arguments** field applies only to decoding. If JADX fails after decoding succeeds, the project still opens with a warning.
+In **Open APK**, expand **Decode options** to omit debug information, skip assets, decode just the manifest from resources, keep broken resources or limit parallel jobs. Smali decoding is independent of manifest decoding. DEX scope and resource resolution choices follow the detected Apktool version.
+
+Enable **Decompile with JADX** to configure Java output. Use **JADX arguments** for extra flags and double-quote values containing spaces. The **Apktool arguments** field applies only to decoding. If JADX fails after decoding succeeds, the project still opens with a warning.
 
 For a new output folder, **Create a local Git repo and initial commit** records the decoded project before editing. This option is off by default and requires Git on `PATH` with a configured author name and email. APK Studio adds local exclusions for `/build/` and `/dist/` in `.git/info/exclude`, preserves `.gitignore` and never pushes the commit. If the snapshot fails, the project still opens. Check the console for details.
 

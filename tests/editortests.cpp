@@ -14,6 +14,8 @@
 #include "frameworkdialog.h"
 #include "binarysettingswidget.h"
 #include "toolupdates.h"
+#include "tooldownloaddialog.h"
+#include <QToolButton>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
@@ -241,6 +243,139 @@ private slots:
         QVERIFY(time.elapsed() < 5000);
     }
 
+    void inheritedSmaliMembers()
+    {
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+        const auto base = project.filePath("Base.smali");
+        const auto child = project.filePath("Child.smali");
+        const auto caller = project.filePath("Use.smali");
+        writeFile(base, ".class LBase;\n.implements LFace;\n.field public value:I\n"
+                        ".method public run(I)V\n.end method\n.method private hidden()V\n.end method\n"
+                        ".method public static utility()V\n.end method\n.method constructor <init>()V\n.end method\n");
+        writeFile(project.filePath("Face.smali"), ".class interface abstract LFace;\n.method public abstract run(I)V\n.end method\n");
+        writeFile(child, ".class LChild;\n.super LBase;\n");
+        writeFile(project.filePath("Leaf.smali"), ".class LLeaf;\n.super LChild;\n.method public run(I)V\n.end method\n");
+        writeFile(caller, ".class LUse;\n.method run()V\n.locals 2\n"
+                          "invoke-virtual {v0,v1}, LChild;->run(I)V\n"
+                          "invoke-interface {v0,v1}, LFace;->run(I)V\n"
+                          "invoke-virtual {v0,v1}, LLeaf;->run(I)V\n"
+                          "iget v1, v0, LChild;->value:I\n.end method\n");
+        const auto index = Smali::overview(project.path(), {}).result();
+        QCOMPARE(index.resolve("LChild;->run(I)V"), "LBase;->run(I)V");
+        QCOMPARE(index.resolve("LChild;->hidden()V"), "LChild;->hidden()V");
+        QCOMPARE(index.resolve("LChild;-><init>()V"), "LChild;-><init>()V");
+        QCOMPARE(index.resolve("LLeaf;->run(I)V"), "LLeaf;->run(I)V");
+        QCOMPARE(index.counts.value("LBase;->run(I)V"), 1);
+        QCOMPARE(index.counts.value("LBase;->value:I"), 1);
+        QCOMPARE(index.completions("LB", ""), QStringList{"LBase;"});
+        QCOMPARE(index.completions("LChild;->", "invoke-virtual"), QStringList{"LChild;->run(I)V"});
+        QCOMPARE(index.completions("LChild;->", "invoke-static"), QStringList{"LChild;->utility()V"});
+        QCOMPARE(index.completions("LChild;->", "iget"), QStringList{"LChild;->value:I"});
+        const auto definition = Smali::search(project.path(), {}, "LChild;->value:I", Smali::Lookup::Definition).result();
+        QCOMPARE(definition.size(), 1);
+        QCOMPARE(definition.first().filePath, base);
+        const auto refs = Smali::search(project.path(), {}, "LBase;->run(I)V", Smali::Lookup::References, index).result();
+        QCOMPARE(refs.size(), 1);
+        QCOMPARE(refs.first().lineNumber, 4);
+        const auto graph = Smali::callGraph(project.path(), {}, index).result();
+        QCOMPARE(graph.incoming.count("LBase;->run(I)V"), 1);
+        QCOMPARE(graph.edges("LBase;->run(I)V", true).size(), 2);
+        QCOMPARE(graph.edges("LLeaf;->run(I)V", true).size(), 3);
+        QCOMPARE(graph.edges("LUse;->run()V", false).size(), 6);
+        QVERIFY(graph.edges("LLeaf;->run(I)V", true).first().possible);
+        const auto changed = Smali::overview(project.path(), {{child,
+            ".class LChild;\n.super LBase;\n.method run(I)V\n.end method\n"}}, index).result();
+        QCOMPARE(changed.counts.value("LBase;->run(I)V"), 0);
+        QCOMPARE(changed.counts.value("LChild;->run(I)V"), 1);
+        SourceCodeEdit editor;
+        QVERIFY(editor.open(caller));
+        editor.setOverview(index, true);
+        QVERIFY(editor.hoverText(4, 33).contains("Base.smali:4"));
+        editor.setPlainText("invoke-virtual {v0, v1}, LChild;->ru");
+        editor.QPlainTextEdit::moveCursor(QTextCursor::End);
+        editor.completeSmali();
+        auto popup = editor.findChild<QCompleter *>();
+        QCOMPARE(popup->currentCompletion(), "LChild;->run(I)V");
+    }
+
+    void semanticDiagnostics()
+    {
+        const auto valid = Smali::analyze("A.smali", ".class LA;\n.method static f(J[D)J\n.registers 3\n"
+            "invoke-static/range {p0 .. p2}, LA;->f(J[D)J\nreturn-wide p0\n.end method\n");
+        QVERIFY(valid.diagnostics.isEmpty());
+        const auto bad = Smali::analyze("A.smali", ".class LA;\n.method f(D)V\n.registers 2\n.end method\n"
+            ".method static g()V\n.locals 1\nconst/4 v1, 0x0\ninvoke-static {v0}, LA;->f(D)V\n"
+            "iget-object v0, v0, LA;->flag:Z\nreturn-object v0\n.end method\n");
+        QCOMPARE(bad.diagnostics.size(), 5);
+        QCOMPARE(bad.diagnostics[0].location.lineNumber, 3);
+        QCOMPARE(bad.diagnostics[1].location.lineNumber, 7);
+        QCOMPARE(bad.diagnostics[2].location.lineNumber, 8);
+        QCOMPARE(bad.diagnostics[3].location.lineNumber, 9);
+        QCOMPARE(bad.diagnostics[4].location.lineNumber, 10);
+        const auto result = Smali::analyze("A.smali", ".class LA;\n.method f()V\n.locals 1\n"
+            "invoke-static {}, LA;->text()Ljava/lang/String;\nmove-result v0\nreturn-void\n.end method\n");
+        QCOMPARE(result.diagnostics.size(), 1);
+        QVERIFY(result.diagnostics.first().message.contains("move-result-object"));
+        QCOMPARE(Smali::completionPrefix(".field values:[Ldemo/Cl"), "Ldemo/Cl");
+    }
+
+    void decodeControls()
+    {
+        for (int major : {2, 3}) {
+            ApkDecompileDialog dialog(temp.filePath("app.apk"), nullptr, major);
+            QVERIFY(dialog.options().decodeArguments.isEmpty());
+            dialog.findChild<QToolButton *>()->click();
+            auto boxes = dialog.findChildren<QCheckBox *>();
+            for (auto box : boxes) {
+                if (box->text().startsWith("Omit") || box->text().startsWith("Skip") || box->text().startsWith("Include")
+                        || box->text().startsWith("Disassemble") || box->text().startsWith("Keep")) {
+                    box->setChecked(true);
+                }
+            }
+            dialog.findChild<QSpinBox *>()->setValue(3);
+            dialog.findChild<QComboBox *>()->setCurrentIndex(1);
+            auto args = dialog.options().decodeArguments;
+            QVERIFY(args.contains(major == 2 ? "--only-main-classes" : "--all-src"));
+            QVERIFY(args.contains(major == 2 ? "dummy" : "greedy"));
+            QVERIFY(args.contains("--no-debug-info") && args.contains("--no-assets") && args.contains("--keep-broken-res"));
+            QCOMPARE(args.last(), "3");
+            for (auto box : boxes) {
+                if (box->text().startsWith("Decode manifest")) {
+                    box->setChecked(true);
+                }
+            }
+            args = dialog.options().decodeArguments;
+            QVERIFY(args.contains("--only-manifest"));
+            QVERIFY(!args.contains("--keep-broken-res") && !args.contains("--res-resolve-mode"));
+        }
+    }
+
+    void retryToolUpdate()
+    {
+        using Tool = ToolDownloadWorker;
+        QSettings().setValue("apktool_jar", "previous.jar");
+        ToolDownloadDialog dialog({Tool::Apktool, Tool::Jadx}, nullptr,
+            {{Tool::Apktool, {"3.0.0", {}, {}}}, {Tool::Jadx, {"1.5.0", {}, {}}}});
+        dialog.show();
+        QPushButton *retry = nullptr, *skip = nullptr;
+        for (auto button : dialog.findChildren<QPushButton *>()) {
+            if (button->text() == "Retry") {
+                retry = button;
+            } else if (button->text() == "Skip and continue") {
+                skip = button;
+            }
+        }
+        QVERIFY(retry && skip);
+        QTRY_VERIFY(retry->isVisible() && skip->isVisible());
+        retry->click();
+        QTRY_VERIFY(retry->isVisible() && skip->isVisible());
+        skip->click();
+        QTRY_VERIFY(retry->isVisible() && !skip->isVisible());
+        QCOMPARE(QSettings().value("apktool_jar").toString(), "previous.jar");
+        QVERIFY(!dialog.wasSuccessful());
+    }
+
     void nativeSmaliAnalysis()
     {
         const auto path = temp.filePath("Code.smali");
@@ -453,8 +588,8 @@ private slots:
         const auto defaults = dialog.options();
         QVERIFY(defaults.smali && defaults.resources);
         QVERIFY(!defaults.java && !defaults.snapshot);
-        auto boxes = dialog.findChildren<QCheckBox *>();
-        auto fields = dialog.findChildren<QLineEdit *>();
+        auto boxes = dialog.findChildren<QCheckBox *>(QString(), Qt::FindDirectChildrenOnly);
+        auto fields = dialog.findChildren<QLineEdit *>(QString(), Qt::FindDirectChildrenOnly);
         auto java = boxes.at(2);
         auto jadx = fields.last();
         QVERIFY(!jadx->isEnabled());

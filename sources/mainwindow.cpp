@@ -550,7 +550,7 @@ void MainWindow::openApkFile(const QString &apkPath)
         return;
     }
     
-    ApkDecompileDialog dialog(QDir::toNativeSeparators(apkPath), this);
+    ApkDecompileDialog dialog(QDir::toNativeSeparators(apkPath), this, apktoolMajor());
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
@@ -711,9 +711,9 @@ void MainWindow::buildProject(bool deploy)
             if (deploy) {
                 return ApkRecompileWorker::deploy(folder, arguments, serial, report, output, error);
             }
-            return ApkRecompileWorker(folder, arguments).recompile();
+            return ApkRecompileWorker::build(folder, arguments, output, error);
         });
-    if (!output.isEmpty() || result == ToolTask::Succeeded) {
+    if (!output.isEmpty()) {
         refreshBuildOutput(folder, output);
     }
     if (result == ToolTask::Cancelled) {
@@ -721,10 +721,10 @@ void MainWindow::buildProject(bool deploy)
     } else if (result == ToolTask::Failed) {
         m_StatusMessage->setText(error.isEmpty() ? tr("Build failed.") : error);
         if (!error.isEmpty()) {
-            QMessageBox::warning(this, tr("Deploy"), error);
+            QMessageBox::warning(this, deploy ? tr("Deploy") : tr("Build"), error);
         }
     } else {
-        m_StatusMessage->setText(deploy ? tr("Installed on %1.").arg(serial) : tr("Build finished."));
+        m_StatusMessage->setText(deploy ? tr("Installed on %1.").arg(serial) : tr("Built %1").arg(QDir::toNativeSeparators(output)));
     }
 }
 
@@ -924,14 +924,15 @@ void MainWindow::navigateSmali(Smali::Lookup lookup, const QString &target)
             return;
         }
         const auto buffers = smaliBuffers();
+        const auto data = m_OverviewDirty ? Smali::Overview{} : m_Overview;
         if (lookup == Smali::Lookup::Calls) {
-            CallHierarchyDialog calls(root, buffers, symbol, this);
+            CallHierarchyDialog calls(root, buffers, symbol, this, data);
             if (calls.exec() == QDialog::Accepted && !openMatch(calls.selectedMatch())) {
                 statusBar()->showMessage(tr("The file changed. Run the search again."), 6000);
             }
             return;
         }
-        dialog.search(root, buffers, symbol);
+        dialog.search(root, buffers, symbol, data);
     }
     if (dialog.exec() == QDialog::Accepted && !openMatch(dialog.selectedMatch())) {
         statusBar()->showMessage(tr("The file changed. Run the search again."), 6000);
@@ -1402,21 +1403,27 @@ void MainWindow::refreshBuildOutput(const QString &folder, const QString &output
             continue;
         }
         reloadChildren(root);
-        // Only select build output, never an APK bundled in the project's assets.
-        for (int j = 0; j < root->childCount(); ++j) {
-            auto dist = root->child(j);
-            if (dist->text(0) != "dist") {
-                continue;
-            }
-            for (int k = 0; k < dist->childCount(); ++k) {
-                auto child = dist->child(k);
-                if ((output.isEmpty() || child->data(0, Qt::UserRole + 2).toString() == output)
-                        && child->data(0, Qt::UserRole + 1).toInt() == File
-                        && child->text(0).endsWith(".apk", Qt::CaseInsensitive)) {
-                    focus = child;
+        const auto path = QDir(folder).relativeFilePath(output);
+        if (QDir::isAbsolutePath(path) || path.startsWith("../")) {
+            break;
+        }
+        auto item = root;
+        for (const auto &part : path.split('/')) {
+            QTreeWidgetItem *next = nullptr;
+            for (int j = 0; j < item->childCount(); ++j) {
+                if (item->child(j)->text(0) == part) {
+                    next = item->child(j);
                     break;
                 }
             }
+            if (!next) {
+                break;
+            }
+            item = next;
+        }
+        if (item->data(0, Qt::UserRole + 1).toInt() == File
+                && QFileInfo(item->data(0, Qt::UserRole + 2).toString()) == QFileInfo(output)) {
+            focus = item;
         }
         break;
     }

@@ -1,4 +1,5 @@
 #include "builddialog.h"
+#include "apkrecompileworker.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -52,7 +53,23 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
         form->addRow(tr("Signing key"), signing);
     }
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
-    buttons->addButton(deploy ? tr("Choose device...") : tr("Build"), QDialogButtonBox::AcceptRole)->setDefault(true);
+    auto build = buttons->addButton(deploy ? tr("Choose device...") : tr("Build"), QDialogButtonBox::AcceptRole);
+    build->setDefault(true);
+    if (!deploy) {
+        auto path = new QLabel(this);
+        path->setTextFormat(Qt::PlainText);
+        path->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        path->setWordWrap(true);
+        form->addRow(tr("Output APK"), path);
+        const auto refresh = [this, path, build, folder] {
+            QString error;
+            const auto output = ApkRecompileWorker::outputPath(folder, arguments(), error);
+            path->setText(error.isEmpty() ? QDir::toNativeSeparators(output) : error);
+            build->setEnabled(error.isEmpty());
+        };
+        connect(m_Extra, &QLineEdit::textChanged, this, refresh);
+        refresh();
+    }
     form->addRow(buttons);
     connect(buttons, &QDialogButtonBox::accepted, this, [this, folder] {
         auto last = QSettings().value("project_build_presets").toMap();

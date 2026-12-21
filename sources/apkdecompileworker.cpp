@@ -73,7 +73,7 @@ bool ApkDecompileWorker::decompile()
     if (!m_Options.frameworkTag.isEmpty()) {
         args << "-t" << m_Options.frameworkTag;
     }
-    args << QProcess::splitCommand(m_Options.extraArguments) << "-o" << m_Folder << m_Apk;
+    args << m_Options.decodeArguments << QProcess::splitCommand(m_Options.extraArguments) << "-o" << m_Folder << m_Apk;
     if (ProcessUtils::runCommand(java, args).code != 0
             || !QFileInfo(QDir(m_Folder).filePath("apktool.yml")).isFile()) {
         emit decompileFailed(m_Apk);

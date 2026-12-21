@@ -12,6 +12,7 @@ struct DecompileOptions {
     QString frameworkTag;
     QString extraArguments;
     QStringList jadxArguments;
+    QStringList decodeArguments;
 };
 
 class ApkDecompileWorker : public QObject

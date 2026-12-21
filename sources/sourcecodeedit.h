@@ -48,6 +48,7 @@ private:
     QList<Lens> m_Lenses;
     void setupSmali();
     void analyzeSmali();
+    QStringList m_LocalCompletions;
     QCompleter *m_Completer = nullptr;
     QTimer *m_AnalysisTimer = nullptr;
     QList<Smali::Diagnostic> m_Diagnostics;

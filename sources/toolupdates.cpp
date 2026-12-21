@@ -15,6 +15,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QXmlStreamReader>
+#include <utility>
 
 using Tool = ToolDownloadWorker;
 
@@ -247,6 +248,18 @@ void ToolUpdates::report()
     }
     if (!m_Failed.isEmpty()) {
         layout->addWidget(new QLabel(tr("Could not check %1.").arg(m_Failed.join(", ")), dialog));
+    }
+    int available = 0;
+    for (const auto check : std::as_const(choices)) {
+        available += check->isEnabled();
+    }
+    if (available > 1) {
+        auto select = buttons->addButton(tr("Select all"), QDialogButtonBox::ActionRole);
+        connect(select, &QPushButton::clicked, dialog, [choices] {
+            for (const auto check : choices) {
+                check->setChecked(check->isEnabled());
+            }
+        });
     }
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);

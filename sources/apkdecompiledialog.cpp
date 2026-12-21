@@ -3,12 +3,13 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QPushButton>
+#include <QToolButton>
 #include <QProcess>
 #include <QVBoxLayout>
 #include "apkdecompiledialog.h"
 
-ApkDecompileDialog::ApkDecompileDialog(const QString &apk, QWidget *parent)
-    : QDialog(parent)
+ApkDecompileDialog::ApkDecompileDialog(const QString &apk, QWidget *parent, int apktoolMajor)
+    : QDialog(parent), m_Major(apktoolMajor)
 {
     auto layout = new QVBoxLayout(this);
     layout->addLayout(buildForm(apk));
@@ -58,11 +59,69 @@ QLayout *ApkDecompileDialog::buildForm(const QString &apk)
     m_CheckSmali->setChecked(true);
     m_CheckResources->setChecked(true);
     layout->addRow(tr("Decode"), decode);
+    auto advanced = new QToolButton(this);
+    advanced->setText(tr("Decode options"));
+    advanced->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    advanced->setCheckable(true);
+    advanced->setAutoRaise(true);
+    advanced->setArrowType(Qt::RightArrow);
+    layout->addRow(QString(), advanced);
+    auto panel = new QWidget(this);
+    auto controls = new QFormLayout(panel);
+    controls->setContentsMargins(0, 0, 0, 4);
+    controls->setSpacing(8);
+    m_NoDebug = new QCheckBox(tr("Omit debug information"), panel);
+    m_NoAssets = new QCheckBox(tr("Skip assets"), panel);
+    m_KeepBroken = new QCheckBox(tr("Keep broken resources"), panel);
+    m_ManifestOnly = new QCheckBox(tr("Decode manifest without other resources"), panel);
+    m_ManifestOnly->setToolTip(tr("Smali decoding is controlled separately."));
+    m_KeepBroken->setToolTip(tr("Recovered resources may need manual repairs before building."));
+    controls->addRow(m_NoDebug, m_NoAssets);
+    controls->addRow(m_ManifestOnly);
+    controls->addRow(m_KeepBroken);
+    m_ResourceMode = new QComboBox(panel);
+    m_ResourceMode->addItem(tr("Decoder default"), QString());
+    if (m_Major == 2 || m_Major == 3) {
+        m_DexScope = new QCheckBox(m_Major == 2 ? tr("Disassemble only main DEX files")
+                                                 : tr("Include nonstandard DEX files"), panel);
+        controls->insertRow(1, m_DexScope);
+        connect(m_CheckSmali, &QCheckBox::toggled, m_DexScope, &QWidget::setEnabled);
+        if (m_Major == 2) {
+            m_ResourceMode->addItem(tr("Create dummy entries"), "dummy");
+            m_ResourceMode->addItem(tr("Keep unresolved entries"), "keep");
+        } else {
+            m_ResourceMode->addItem(tr("Greedy"), "greedy");
+            m_ResourceMode->addItem(tr("Lazy"), "lazy");
+        }
+        controls->addRow(tr("Resource resolution"), m_ResourceMode);
+    } else {
+        m_ResourceMode->hide();
+    }
+    m_Jobs = new QSpinBox(panel);
+    m_Jobs->setRange(0, 64);
+    m_Jobs->setSpecialValueText(tr("Automatic"));
+    controls->addRow(tr("Parallel jobs"), m_Jobs);
+    layout->addRow(QString(), panel);
+    panel->hide();
+    connect(advanced, &QToolButton::toggled, this, [this, panel, advanced](bool expanded) {
+        advanced->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        panel->setVisible(expanded);
+        adjustSize();
+    });
+    connect(m_CheckSmali, &QCheckBox::toggled, m_NoDebug, &QWidget::setEnabled);
+    const auto resourcesChanged = [this] {
+        m_ManifestOnly->setEnabled(m_CheckResources->isChecked());
+        const bool full = m_CheckResources->isChecked() && !m_ManifestOnly->isChecked();
+        m_KeepBroken->setEnabled(full);
+        m_ResourceMode->setEnabled(full);
+    };
+    connect(m_CheckResources, &QCheckBox::toggled, this, resourcesChanged);
+    connect(m_ManifestOnly, &QCheckBox::toggled, this, resourcesChanged);
     layout->addRow(tr("Framework tag"), m_EditFrameworkTag = new QLineEdit(this));
     m_EditFrameworkTag->setPlaceholderText(tr("Optional"));
     m_EditFrameworkTag->setToolTip(tr("Specify a framework tag if you installed frameworks with a tag. Leave empty to use default framework."));
     layout->addRow(tr("Apktool arguments"), m_EditExtraArguments = new QLineEdit(this));
-    m_EditExtraArguments->setPlaceholderText(tr("e.g., --no-debug-info --no-assets"));
+    m_EditExtraArguments->setPlaceholderText(tr("Optional additional arguments"));
     m_EditExtraArguments->setToolTip(tr("Additional apktool command-line arguments. Separate multiple arguments with spaces."));
     layout->addRow(tr("Java sources"), m_CheckJava = new QCheckBox(tr("Decompile with JADX"), this));
     auto options = new QHBoxLayout();
@@ -123,6 +182,33 @@ DecompileOptions ApkDecompileDialog::options() const
     result.snapshot = m_CheckSnapshot->isChecked();
     result.frameworkTag = m_EditFrameworkTag->text().trimmed();
     result.extraArguments = m_EditExtraArguments->text().trimmed();
+    const auto extra = QProcess::splitCommand(result.extraArguments);
+    const auto has = [&extra](const QString &name, const QString &alias = {}) {
+        for (const auto &arg : extra) {
+            if (arg == name || arg.startsWith(name + '=') || (!alias.isEmpty() && arg == alias)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto flag = [&](QCheckBox *box, const QString &name, const QString &alias = {}) {
+        if (box && box->isEnabled() && box->isChecked() && !has(name, alias)) {
+            result.decodeArguments << name;
+        }
+    };
+    flag(m_NoDebug, "--no-debug-info", "-b");
+    flag(m_NoAssets, "--no-assets");
+    flag(m_DexScope, m_Major == 2 ? "--only-main-classes" : "--all-src", "-a");
+    flag(m_ManifestOnly, "--only-manifest");
+    if (!has("--only-manifest") && !has("--no-res", "-r")) {
+        flag(m_KeepBroken, "--keep-broken-res", "-k");
+        if (m_ResourceMode->isEnabled() && m_ResourceMode->currentIndex() > 0 && !has("--res-resolve-mode", "-resm")) {
+            result.decodeArguments << "--res-resolve-mode" << m_ResourceMode->currentData().toString();
+        }
+    }
+    if (m_Jobs->value() && !has("--jobs", "-j")) {
+        result.decodeArguments << "--jobs" << QString::number(m_Jobs->value());
+    }
     if (result.java) {
         result.jadxArguments = QProcess::splitCommand(m_EditJadxArguments->text());
         if (m_CheckDeobfuscate->isChecked() && !result.jadxArguments.contains("--deobf")) {

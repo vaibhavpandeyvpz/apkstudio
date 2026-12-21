@@ -3,6 +3,8 @@
 
 #include <QCheckBox>
 #include <QDialog>
+#include <QComboBox>
+#include <QSpinBox>
 #include <QDialogButtonBox>
 #include <QLineEdit>
 #include "apkdecompileworker.h"
@@ -11,11 +13,19 @@ class ApkDecompileDialog : public QDialog
 {
     Q_OBJECT
 public:
-    explicit ApkDecompileDialog(const QString &apk, QWidget *parent = nullptr);
+    explicit ApkDecompileDialog(const QString &apk, QWidget *parent = nullptr, int apktoolMajor = 0);
     QString apk() const;
     QString folder() const;
     DecompileOptions options() const;
 private:
+    int m_Major;
+    QCheckBox *m_NoDebug;
+    QCheckBox *m_NoAssets;
+    QCheckBox *m_KeepBroken;
+    QCheckBox *m_ManifestOnly;
+    QCheckBox *m_DexScope = nullptr;
+    QComboBox *m_ResourceMode;
+    QSpinBox *m_Jobs;
     QDialogButtonBox *m_ButtonBox;
     QCheckBox *m_CheckJava;
     QCheckBox *m_CheckDeobfuscate;
