@@ -18,10 +18,10 @@ QToolButton { background: transparent; }
 QPushButton { min-height: 18px; background: @base; border-color: @border; padding: 5px 12px; }
 QPushButton:hover, QToolButton:hover { background: @hover; }
 QToolButton:checked, QToolButton:pressed, QPushButton:pressed { background: @selection; }
-QPushButton:default, QPushButton[primary="true"] { background: @primary; border-color: @primary; color: white; }
-QPushButton:default:hover, QPushButton[primary="true"]:hover { background: #1c52b1; }
+QPushButton:default, QPushButton[primary="true"] { background: @primary; border-color: @primary; color: @onPrimary; }
+QPushButton:default:hover, QPushButton[primary="true"]:hover { background: @actionHover; }
 QPushButton:disabled, QToolButton:disabled { color: @disabled; }
-QPushButton:default:disabled { background: @hover; color: @disabled; border-color: @border; }
+QPushButton:default:disabled, QPushButton[primary="true"]:disabled { background: @hover; color: @disabled; border-color: @border; }
 QPushButton:focus, QToolButton:focus { border-color: @accent; }
 QPushButton:default:focus { border: 1px solid @text; }
 QToolButton::menu-indicator { image: none; }

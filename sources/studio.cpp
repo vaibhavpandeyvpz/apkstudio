@@ -215,13 +215,16 @@ void Studio::initialize()
 void Studio::applyTheme(bool dark)
 {
     qApp->styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    // Use a deeper green on light surfaces to keep small icons and links legible.
+    const QString green = "#3ddc84";
     const QMap<QString, QString> colors{
-        {"@chrome", dark ? "#2b2d31" : "#f3f5f8"}, {"@panel", dark ? "#25272b" : "#f8f9fb"},
-        {"@base", dark ? "#1e2024" : "#ffffff"}, {"@text", dark ? "#e0e3ea" : "#232833"},
-        {"@muted", dark ? "#a4acbb" : "#596579"}, {"@disabled", dark ? "#747c89" : "#9099a8"},
-        {"@edge", dark ? "#393d44" : "#dcdfe6"}, {"@border", dark ? "#4c525d" : "#c4cad4"},
-        {"@hover", dark ? "#373b43" : "#e8ecf2"}, {"@selection", dark ? "#31466a" : "#dce9ff"},
-        {"@accent", dark ? "#80afff" : "#205ec8"}, {"@primary", dark ? "#3069d4" : "#245fc9"}
+        {"@chrome", dark ? "#2b2e2c" : "#f3f5f4"}, {"@panel", dark ? "#252826" : "#f8faf9"},
+        {"@base", dark ? "#1e201f" : "#ffffff"}, {"@text", dark ? "#e3e6e4" : "#242925"},
+        {"@muted", dark ? "#abb4ae" : "#59645e"}, {"@disabled", dark ? "#777f7a" : "#939c96"},
+        {"@edge", dark ? "#393e3b" : "#dce2de"}, {"@border", dark ? "#4d5550" : "#c3cdc7"},
+        {"@hover", dark ? "#383c3a" : "#e8eeeb"}, {"@selection", dark ? "#284939" : "#d4f4e2"},
+        {"@accent", dark ? green : "#006b39"}, {"@primary", dark ? green : "#00743d"},
+        {"@onPrimary", dark ? "#092b19" : "#ffffff"}, {"@actionHover", dark ? "#62e69d" : "#005e32"}
     };
     QPalette palette = qApp->style()->standardPalette();
     palette.setColor(QPalette::Window, QColor(colors["@chrome"]));
@@ -235,6 +238,7 @@ void Studio::applyTheme(bool dark)
     palette.setColor(QPalette::PlaceholderText, QColor(colors["@muted"]));
     palette.setColor(QPalette::BrightText, dark ? QColor("#ff9297") : QColor("#b62b37"));
     palette.setColor(QPalette::Link, QColor(colors["@accent"]));
+    palette.setColor(QPalette::LinkVisited, QColor(colors["@accent"]));
     palette.setColor(QPalette::Accent, QColor(colors["@accent"]));
     for (auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText,
                       QPalette::ToolTipText, QPalette::HighlightedText}) {
