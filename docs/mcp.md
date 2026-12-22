@@ -6,6 +6,8 @@ order: 12
 description: "Connect a client on this computer, discover tools and follow background jobs."
 ---
 
+The [APK Studio agent skill](cli.html#use-with-an-agent) walks agents through tool discovery, background jobs, safe editor changes and device selection. You can also connect an MCP client directly.
+
 ## Start and stop the server
 
 Use **View → MCP server** or **MCP** in the status bar. Choose a free port and click **Start server**. Copy the URL into a client that supports Streamable HTTP, or use **Copy configuration** for clients with an `mcpServers` configuration file.

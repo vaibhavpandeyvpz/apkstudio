@@ -1,0 +1,4 @@
+interface:
+  display_name: "APK Studio"
+  short_description: "Inspect, edit, build and test Android packages"
+  default_prompt: "Use $apkstudio to inspect my APK and report the package, launcher, permissions and signing status."

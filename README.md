@@ -5,7 +5,7 @@
 
 APK Studio is an open-source desktop IDE for inspecting, editing and rebuilding Android apps on Windows, macOS and Linux. It's built with Qt 6.
 
-[Documentation](https://vaibhavpandey.com/apkstudio/) · [Your first APK](https://vaibhavpandey.com/apkstudio/first-apk.html) · [Build from source](https://vaibhavpandey.com/apkstudio/source.html)
+[Documentation](https://vaibhavpandey.com/apkstudio/) · [Your first APK](https://vaibhavpandey.com/apkstudio/first-apk.html) · [Agent skill](skills/apkstudio/SKILL.md) · [Build from source](https://vaibhavpandey.com/apkstudio/source.html)
 
 [![APK Studio in light and dark themes, showing a project, its manifest and a successful build](docs/assets/screenshot.png)](docs/assets/screenshot.png)
 
