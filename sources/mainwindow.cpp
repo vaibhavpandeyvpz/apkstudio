@@ -2019,25 +2019,40 @@ void MainWindow::reloadChildren(QTreeWidgetItem *item)
     }
 }
 
-bool MainWindow::saveTab(int i)
+bool MainWindow::saveTab(int i, QString *error)
 {
+    // Automation receives errors directly and must never wait for a dialog.
+    if (error) *error = tr("Save failed.");
     auto widget = m_TabEditors->widget(i);
     auto edit = qobject_cast<SourceCodeEdit *>(widget);
     auto hex = qobject_cast<HexEdit *>(widget);
     if ((!edit && !hex) || (edit && edit->isReadOnly())) return false;
     const auto path = m_TabEditors->tabToolTip(i);
     if (!m_TaskFolder.isEmpty() && path.startsWith(m_TaskFolder + '/')) {
-        statusBar()->showMessage(tr("Edits are preserved. Save after the active task finishes."), 5000);
+        const auto message = tr("Edits are preserved. Save after the active task finishes.");
+        if (error) *error = message;
+        else statusBar()->showMessage(message, 5000);
         return false;
     }
-    if (!canOverwrite(path)) {
+    if (!canOverwrite(path, error)) {
         return false;
     }
+#ifdef Q_OS_WIN
+    // Qt inspects watched files when QSaveFile creates its temporary sibling.
+    // On Windows that read can block the atomic rename. Keep the directory
+    // watch active, and preserve the last known disk state on failure.
+    const bool watched = m_FileWatcher.files().contains(path) && m_FileWatcher.removePath(path);
+#endif
     if ((edit && !edit->save()) || (hex && !hex->save())) {
-        QMessageBox::warning(this, tr("Save failed"),
-            tr("Could not save %1. Your changes are still open.").arg(m_TabEditors->tabToolTip(i)));
+#ifdef Q_OS_WIN
+        if (watched && QFileInfo(path).isFile()) m_FileWatcher.addPath(path);
+#endif
+        const auto message = tr("Could not save %1. Your changes are still open.").arg(path);
+        if (error) *error = message;
+        else QMessageBox::warning(this, tr("Save failed"), message);
         return false;
     }
+    if (error) error->clear();
     watchFile(path);
     if (path.contains("/res/") && path.endsWith(".xml")) indexProjects();
     return true;

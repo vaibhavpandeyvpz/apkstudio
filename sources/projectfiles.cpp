@@ -22,7 +22,7 @@ QByteArray diskState(const QString &path)
         return {};
     }
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    return hash.addData(&file) ? hash.result() : QByteArray();
+    return hash.addData(&file) && file.error() == QFile::NoError ? hash.result() : QByteArray();
 }
 
 bool reloadWidget(QWidget *widget, const QString &path)
@@ -94,9 +94,15 @@ void MainWindow::checkDisk()
     if (resourcesChanged) indexProjects();
 }
 
-bool MainWindow::canOverwrite(const QString &path)
+bool MainWindow::canOverwrite(const QString &path, QString *error)
 {
-    if (QFileInfo(path).isDir() || !m_DiskState.contains(path) || m_DiskState.value(path) == diskState(path)) {
+    const auto state = diskState(path);
+    if (error) {
+        if (!state.isEmpty() && state == m_DiskState.value(path)) return true;
+        *error = tr("File changed on disk or could not be read. Review it in the editor.");
+        return false;
+    }
+    if (QFileInfo(path).isDir() || !m_DiskState.contains(path) || m_DiskState.value(path) == state) {
         return true;
     }
     return QMessageBox::warning(this, tr("File changed on disk"),

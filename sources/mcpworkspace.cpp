@@ -233,13 +233,8 @@ void StudioMcp::workspaceTools()
             const auto path = edit->filePath();
             if (w->m_Task || edit->isReadOnly() || a["path"] != path || a["revision"].toString() != revision(edit))
                 throw tr("Task in progress, read-only or stale document.");
-            QFile file(path);
-            QCryptographicHash hash(QCryptographicHash::Sha256);
-            if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file) || file.error() != QFile::NoError
-                || hash.result() != w->m_DiskState.value(path))
-                throw tr("File changed on disk. Review it in the editor.");
-            file.close();
-            if (!w->saveTab(w->m_TabEditors->indexOf(edit))) throw tr("Save failed.");
+            QString error;
+            if (!w->saveTab(w->m_TabEditors->indexOf(edit), &error)) throw error;
             return position(edit);
         });
     server.add("tab_select", "Activate or close an open tab. Close refuses unsaved changes.",

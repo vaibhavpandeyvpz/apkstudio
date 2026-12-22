@@ -529,26 +529,31 @@ private slots:
         writeFile(path, "clean");
         SourceCodeEdit editor;
         QVERIFY(editor.open(path));
-        auto bytes = QByteArray(5000, 'x') + char(0xff);
-        writeFile(path, bytes);
-        QVERIFY(!editor.reload());
-        QCOMPARE(editor.toPlainText(), "clean");
-        MainWindow window({});
-        window.openFile(path);
-        auto hex = qobject_cast<HexEdit *>(window.findTabWidget(path));
-        QVERIFY(hex);
-        QVERIFY(hex->save());
-        QFile file(path);
-        QVERIFY(file.open(QFile::ReadOnly));
-        QCOMPARE(file.readAll(), bytes);
-        file.close();
-        bytes[4900] = '\0';
-        writeFile(path, bytes);
-        QVERIFY(!editor.reload());
-        QVERIFY(hex->open(path));
-        QVERIFY(hex->save());
-        QVERIFY(file.open(QFile::ReadOnly));
-        QCOMPARE(file.readAll(), bytes);
+        for (char invalid : {char(0xff), char(0)}) {
+            auto bytes = QByteArray(5000, 'x');
+            bytes[4900] = invalid;
+            writeFile(path, bytes);
+            QVERIFY(!editor.reload());
+            QCOMPARE(editor.toPlainText(), "clean");
+            MainWindow window({});
+            window.openFile(path);
+            auto hex = qobject_cast<HexEdit *>(window.findTabWidget(path));
+            QVERIFY(hex);
+            auto view = hex->findChild<QHexView *>();
+            QVERIFY(view);
+            // Exercise the same watched, atomic save as the File menu.
+            auto expected = bytes;
+            for (char value : {'a', 'b'}) {
+                view->hexDocument()->replace(0, uchar(value));
+                QVERIFY(hex->isModified());
+                QVERIFY(QMetaObject::invokeMethod(&window, "handleActionSave"));
+                QVERIFY(!hex->isModified());
+                expected[0] = value;
+                QFile file(path);
+                QVERIFY(file.open(QFile::ReadOnly));
+                QCOMPARE(file.readAll(), expected);
+            }
+        }
     }
 
     void sourceNavigationAndRegisterHints()

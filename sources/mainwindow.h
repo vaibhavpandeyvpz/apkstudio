@@ -172,7 +172,7 @@ private:
     void watchFile(const QString &path);
     void checkDisk();
     void reloadCurrent();
-    bool canOverwrite(const QString &path);
+    bool canOverwrite(const QString &path, QString *error);
     QAction *m_ActionApk;
     QAction *m_ActionInspect;
     QAction *m_ActionFolder;
@@ -367,7 +367,7 @@ private slots:
 signals:
     void startupFinished();
 private:
-    bool saveTab(int index);
+    bool saveTab(int index, QString *error = nullptr);
 };
 
 Q_DECLARE_METATYPE(MainWindow::TreeItemType);

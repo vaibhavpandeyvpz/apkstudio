@@ -2,6 +2,9 @@
 #include "mcpserver.h"
 #include "studio.h"
 #include <QApplication>
+#include <QFile>
+#include <QMessageBox>
+#include <QTimer>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QPushButton>
@@ -182,6 +185,15 @@ private slots:
     {
         QTemporaryDir project;
         MainWindow window({ });
+        QTimer dialogGuard;
+        connect(&dialogGuard, &QTimer::timeout, &window, [] {
+            if (auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                const auto message = box->windowTitle() + " - " + box->text();
+                box->reject();
+                QFAIL(qPrintable(message));
+            }
+        });
+        dialogGuard.start(50);
         auto &server = *window.findChild<McpServer *>();
         QString error;
         QVERIFY(server.start(0, error));
@@ -224,9 +236,21 @@ private slots:
         QVERIFY(call(server, "editor_replace", edit)["isError"].toBool());
         QCOMPARE(output(server, "editor_read")["text"].toString(), "changed\nworld");
         QVERIFY(call(server, "tab_select", { { "id", path }, { "close", true } })["isError"].toBool());
-        auto saved = output(server, "editor_save", { { "path", path }, { "revision", changed["revision"] } });
-        QVERIFY(saved.contains("modified") && !saved["modified"].toBool());
+        const Obj saveArgs { { "path", path }, { "revision", changed["revision"] } };
         QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("external"), 8);
+        file.close();
+        QVERIFY(call(server, "editor_save", saveArgs)["isError"].toBool());
+        QVERIFY(output(server, "editor_read")["modified"].toBool());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), "external");
+        file.close();
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("hello\nworld"), 11);
+        file.close();
+        auto saved = output(server, "editor_save", saveArgs);
+        QVERIFY(saved.contains("modified") && !saved["modified"].toBool());
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), "changed\nworld");
         file.close();
