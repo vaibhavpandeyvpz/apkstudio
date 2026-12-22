@@ -5,7 +5,6 @@
 #include "studio.h"
 
 #include <QApplication>
-#include <QClipboard>
 #include <QDir>
 #include <QFileDialog>
 #include <QGridLayout>
@@ -109,7 +108,7 @@ DeviceManager::DeviceManager(QWidget *parent) : QWidget(parent)
     m_List->addAction(m_Copy);
     m_List->setContextMenuPolicy(Qt::ActionsContextMenu);
     connect(m_Copy, &QAction::triggered, this, [this] {
-        if (!selected().serial.isEmpty()) QApplication::clipboard()->setText(selected().serial);
+        if (!selected().serial.isEmpty()) Studio::copyText(this, selected().serial);
     });
     m_Details = plainLabel();
     m_Details->setProperty("heading", true);

@@ -120,8 +120,7 @@ void StudioMcp::show()
     note->setProperty("secondary", true);
     layout->addWidget(note);
 
-    auto tabs = new QTabWidget;
-    tabs->setObjectName("InspectorTabs");
+    auto tabs = Studio::tabs();
     auto tools = new QTreeWidget;
     tools->setHeaderLabels({ tr("Tool"), tr("Description") });
     tools->setRootIsDecorated(false);

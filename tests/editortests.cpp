@@ -26,6 +26,9 @@
 #include "builddialog.h"
 #include "frameworkdialog.h"
 #include "binarysettingswidget.h"
+#include "appearancesettingswidget.h"
+#include <QClipboard>
+#include <QScopeGuard>
 #include "toolupdates.h"
 #include "tooldownloaddialog.h"
 #include <QToolButton>
@@ -85,6 +88,51 @@ private slots:
     void init()
     {
         QSettings().clear();
+    }
+
+    void tabFeedback()
+    {
+        QScopedPointer<QTabWidget> tabs(Studio::tabs());
+        auto bar = tabs->tabBar();
+        tabs->resize(530, 220);
+        for (const auto &name : {"Overview", "Resources", "DEX"}) tabs->addTab(new QWidget, name);
+        tabs->show();
+        auto mark = bar->findChild<QWidget *>("AccentMark");
+        QVERIFY(mark);
+        QVERIFY(mark->testAttribute(Qt::WA_TransparentForMouseEvents));
+        QTRY_VERIFY(mark->isVisible());
+        const auto aligned = [&] {
+            const auto r = bar->tabRect(bar->currentIndex());
+            return mark->geometry() == QRect(r.left()+1, r.bottom()-1, r.width()-2, 2);
+        };
+        QTRY_VERIFY(aligned());
+        tabs->setCurrentIndex(1);
+        tabs->setCurrentIndex(2);
+        QTRY_VERIFY(aligned());
+        tabs->setTabText(0, "Package overview");
+        QTRY_VERIFY(aligned());
+        qApp->setProperty("reducedMotion", true);
+        tabs->setCurrentIndex(0);
+        const bool instant = aligned();
+        qApp->setProperty("reducedMotion", false);
+        QVERIFY(instant);
+        tabs->clear();
+        QTRY_VERIFY(!mark->isVisible());
+    }
+
+    void appearancePreview()
+    {
+        AppearanceSettingsWidget appearance;
+        appearance.show();
+        auto preview = appearance.findChild<QWidget *>("EditorSample");
+        auto accent = appearance.findChild<QComboBox *>("Accent");
+        QVERIFY(preview && accent);
+        auto image = preview->grab().toImage();
+        accent->setCurrentIndex(1);
+        QVERIFY(image != preview->grab().toImage());
+        QVERIFY(!QSettings().contains("accent"));
+        appearance.save();
+        QCOMPARE(QSettings().value("accent").toInt(), 1);
     }
 
     void iconLabelAlignment()
@@ -170,6 +218,24 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(classes->model()->rowCount()>0,10000);
         classes->setCurrentIndex(classes->model()->index(0,0));
         auto state = pages->state();
+        tabs.setCurrentIndex(index("Strings"));
+        auto strings = tabs.findChild<QTreeView *>("DEX strings");
+        auto value = tabs.findChild<QPlainTextEdit *>("String value");
+        QVERIFY(strings && value);
+        QVERIFY(!value->placeholderText().isEmpty());
+        auto dex = ApkAnalysis::dex(file, "classes.dex");
+        for (int row = 0; row < qMin(100, strings->model()->rowCount()); ++row) {
+            auto cell = strings->model()->index(row, 2);
+            const auto preview = cell.data().toString();
+            QVERIFY(!preview.isEmpty());
+            QVERIFY(!preview.contains(QRegularExpression(R"([\x00-\x1f])")));
+            if (dex->strings.at(row).isEmpty()) QCOMPARE(preview, "\"\"");
+        }
+        if (QApplication::platformName() == "offscreen" && dex->strings.size() > 1) {
+            strings->setCurrentIndex(strings->model()->index(1, 2));
+            QTest::keySequence(strings, QKeySequence(QKeySequence::Copy));
+            QCOMPARE(QApplication::clipboard()->text(), dex->strings.at(1));
+        }
         pages->select(file,metadata);
         pages->restore(state);
         QTRY_COMPARE(classes->currentIndex().row(),0);
@@ -225,6 +291,13 @@ private slots:
         QVERIFY(list->viewport()->rect().contains(list->visualItemRect(list->item(2))));
         QCOMPARE(list->item(2)->text(), "three");
         QCOMPARE(list->item(2)->data(Qt::UserRole).toString(), recent.last());
+        list->setCurrentRow(1);
+        list->setFocus();
+        QTRY_VERIFY(list->hasFocus());
+        QTest::keyClick(list, Qt::Key_Delete);
+        QCOMPARE(list->count(), 2);
+        QVERIFY(QDir(recent[1]).exists());
+        QVERIFY(!QSettings().value("recent_projects").toStringList().contains(recent[1]));
         auto start = window.findChild<QToolButton *>("StartApk");
         QVERIFY(start && start->defaultAction());
         QCOMPARE(start->text(), "Open APK");
@@ -261,13 +334,21 @@ private slots:
         QTimer::singleShot(0, &window, [] {
             auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             QVERIFY(dialog);
-            // Close the modal loop even if a check below fails.
-            QTimer::singleShot(0, dialog, &QDialog::reject);
+            const auto close = qScopeGuard([dialog] { dialog->reject(); });
             auto query = dialog->findChild<QLineEdit *>("QuickQuery");
             auto modes = dialog->findChild<QTabBar *>("QuickModes");
             auto results = dialog->findChild<QTreeWidget *>();
             auto empty = dialog->findChild<QLabel *>("QuickEmpty");
             QVERIFY(query && modes && results && empty);
+            QTRY_VERIFY(query->hasFocus());
+            query->setText("> ");
+            QVERIFY(results->topLevelItemCount() > 1);
+            QTest::keyClick(query, Qt::Key_PageDown);
+            QVERIFY(results->indexOfTopLevelItem(results->currentItem()) > 0);
+            QTest::keyClick(query, Qt::Key_PageUp);
+            QCOMPARE(results->indexOfTopLevelItem(results->currentItem()), 0);
+            QTest::keyClick(query, Qt::Key_Tab, Qt::ControlModifier);
+            QCOMPARE(modes->currentIndex(), 0);
             query->setText("> Open APK");
             QCOMPARE(modes->currentIndex(), 4);
             QVERIFY(!results->isColumnHidden(2));
@@ -883,9 +964,19 @@ private slots:
             if (label->text().endsWith(base + "-2.apk")) preview = true;
         }
         QVERIFY(preview);
+        auto copy = dialog.findChild<QToolButton *>("CopyOutput");
+        QVERIFY(copy && copy->isEnabled());
+        if (QApplication::platformName() == "offscreen") {
+            dialog.show();
+            copy->click();
+            QCOMPARE(QApplication::clipboard()->text(), dialog.findChild<QLabel *>("OutputPath")->text());
+            copy->click();
+            QCOMPARE(dialog.findChildren<QFrame *>("CopyNotice").size(), 1);
+        }
         auto extra = dialog.findChild<QLineEdit *>();
         extra->setText("--output out.apk");
         QVERIFY(!confirm->isEnabled());
+        QVERIFY(!copy->isEnabled());
         extra->clear();
         QVERIFY(confirm->isEnabled());
     }

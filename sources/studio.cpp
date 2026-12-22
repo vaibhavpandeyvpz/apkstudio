@@ -95,6 +95,10 @@ public:
 
     QSize sizeHint() const override
     {
+        if (property("launch").toBool()) {
+            const int h = fontMetrics().height();
+            return {qMax(146, fontMetrics().horizontalAdvance(text()) + 62), 2 * h + 33};
+        }
         if (!property("selector").toBool()) {
             auto size = QToolButton::sizeHint();
             if (toolButtonStyle() == Qt::ToolButtonTextBesideIcon) size.rwidth() += shortcutWidth();
@@ -128,10 +132,39 @@ public:
         painter.drawComplexControl(QStyle::CC_ToolButton, option);
 
         const QFontMetricsF metrics(font(), painter.device());
+        if (property("launch").toBool()) {
+            const bool primary = property("primary").toBool() && isEnabled();
+            const auto ink = option.palette.buttonText().color();
+            const auto visual = [this](QRect r) { return QStyle::visualRect(layoutDirection(), rect(), r); };
+            const int h = fontMetrics().height();
+            const int y = (height() - h - 8) / 2;
+            auto glyph = icon.pixmap(size, devicePixelRatioF(), isEnabled() ? QIcon::Normal : QIcon::Disabled);
+            if (primary) {
+                QPainter tint(&glyph);
+                tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                tint.fillRect(glyph.rect(), ink);
+            }
+            painter.drawPixmap(visual(QRect(14, y - 10, 20, 20)), glyph);
+            auto bold = font();
+            bold.setWeight(QFont::DemiBold);
+            painter.setFont(bold);
+            painter.setPen(ink);
+            const auto title = visual(QRect(42, y - h / 2, width() - 54, h));
+            const auto caption = QFontMetrics(bold).elidedText(text, Qt::ElideRight, title.width());
+            const QFontMetricsF heading(bold, painter.device());
+            const qreal start = isRightToLeft() ? title.right() - heading.horizontalAdvance(caption) : title.left();
+            painter.drawText(QPointF(start, labelBaseline(heading, y)), caption);
+            painter.setFont(font());
+            if (!primary && isEnabled()) painter.setPen(Studio::muted());
+            const auto detail = visual(QRect(14, y + h / 2 + 7, width() - 28, h));
+            painter.drawText(detail, Qt::AlignVCenter | Qt::AlignLeading,
+                             fontMetrics().elidedText(property("summary").toString(), Qt::ElideRight, detail.width()));
+            return;
+        }
         const int gap = 6;
         const int keys = shortcutWidth();
         const int width = size.width() + gap + qCeil(metrics.horizontalAdvance(text)) + keys;
-        const int left = property("launch").toBool() ? 13 : (rect().width() - arrow - width) / 2;
+        const int left = (rect().width() - arrow - width) / 2;
         const int center = height() / 2;
         QRect image(left, center - size.height() / 2, size.width(), size.height());
         image = QStyle::visualRect(layoutDirection(), rect(), image);
@@ -282,7 +315,12 @@ public:
         }
         if (element == PE_IndicatorTabClose) {
             if (option->state & State_MouseOver) {
-                painter->fillRect(option->rect, option->palette.alternateBase());
+                painter->save();
+                painter->setRenderHint(QPainter::Antialiasing);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(option->palette.mid());
+                painter->drawRoundedRect(option->rect, 4, 4);
+                painter->restore();
             }
             Studio::icon("close").paint(painter, option->rect);
             return;
@@ -318,6 +356,10 @@ QLabel *Studio::heading(const QString &text)
     auto label = new QLabel(text);
     label->setTextFormat(Qt::PlainText);
     label->setProperty("heading", true);
+    label->setObjectName("SectionHeading");
+    auto font = label->font();
+    if (font.pointSizeF() > 0) font.setPointSizeF(font.pointSizeF() + 1);
+    label->setFont(font);
     return label;
 }
 
@@ -417,19 +459,16 @@ void Studio::initialize()
     });
 }
 
-void Studio::applyTheme(bool dark)
+QMap<QString, QString> Studio::themeColors(bool dark, int accent)
 {
-    auto hints = qApp->styleHints();
-    if (QSettings().contains("dark_theme")) hints->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
-    else hints->setColorScheme(Qt::ColorScheme::Unknown);
     // Use a deeper green on light surfaces to keep small icons and links legible.
     const QString green = "#3ddc84";
     QMap<QString, QString> colors{
-        {"@chrome", dark ? "#2b2e2c" : "#f3f5f4"}, {"@panel", dark ? "#252826" : "#f8faf9"},
-        {"@base", dark ? "#1e201f" : "#ffffff"}, {"@text", dark ? "#e3e6e4" : "#242925"},
-        {"@muted", dark ? "#abb4ae" : "#59645e"}, {"@disabled", dark ? "#777f7a" : "#939c96"},
-        {"@edge", dark ? "#393e3b" : "#dce2de"}, {"@border", dark ? "#4d5550" : "#c3cdc7"},
-        {"@hover", dark ? "#383c3a" : "#e8eeeb"}, {"@selection", dark ? "#284939" : "#d4f4e2"},
+        {"@chrome", dark ? "#25282a" : "#f1f3f4"}, {"@panel", dark ? "#222426" : "#f8f9fa"},
+        {"@base", dark ? "#191b1d" : "#ffffff"}, {"@text", dark ? "#e3e6e4" : "#242925"},
+        {"@muted", dark ? "#b2bac0" : "#57646c"}, {"@disabled", dark ? "#81898d" : "#858f96"},
+        {"@edge", dark ? "#363b3d" : "#dce1e4"}, {"@border", dark ? "#4c5357" : "#c4ccd0"},
+        {"@hover", dark ? "#32373a" : "#e9edef"}, {"@selection", dark ? "#284939" : "#d4f4e2"},
         {"@error", dark ? "#ff9297" : "#b62b37"},
         {"@scheme", dark ? "dark" : "light"},
         {"@accent", dark ? green : "#006b39"}, {"@primary", dark ? green : "#00743d"},
@@ -438,7 +477,6 @@ void Studio::applyTheme(bool dark)
     auto overlay = QColor(colors["@base"]);
     overlay.setAlpha(212);
     colors["@dropOverlay"] = overlay.name(QColor::HexArgb);
-    const int accent = QSettings().value("accent").toInt();
     if (accent>0 && accent<=3) {
         const QColor tint = (dark ? QStringList{"","#aab6ff","#55dbc9","#ffca73"} :
                                       QStringList{"","#424eb2","#006a62","#885200"}).at(accent);
@@ -447,6 +485,16 @@ void Studio::applyTheme(bool dark)
         colors["@selection"] = (dark ? tint.darker(310) : QColor::fromHsl(tint.hslHue(),110,224)).name();
         colors["@onPrimary"] = dark ? "#141614" : "#ffffff";
     }
+    return colors;
+}
+
+void Studio::applyTheme(bool dark)
+{
+    auto hints = qApp->styleHints();
+    if (QSettings().contains("dark_theme")) hints->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    else hints->setColorScheme(Qt::ColorScheme::Unknown);
+    const auto colors = themeColors(dark, QSettings().value("accent").toInt());
+    qApp->setProperty("reducedMotion", QSettings().value("reduce_motion", false).toBool());
     QPalette palette = qApp->style()->standardPalette();
     palette.setColor(QPalette::Window, QColor(colors["@chrome"]));
     palette.setColor(QPalette::Button, QColor(colors["@panel"]));
@@ -455,6 +503,9 @@ void Studio::applyTheme(bool dark)
     palette.setColor(QPalette::ToolTipBase, QColor(colors["@base"]));
     palette.setColor(QPalette::Mid, QColor(colors["@border"]));
     palette.setColor(QPalette::Midlight, QColor(colors["@edge"]));
+    palette.setColor(QPalette::Light, QColor(colors["@edge"]));
+    palette.setColor(QPalette::Dark, QColor(colors["@border"]));
+    palette.setColor(QPalette::Shadow, QColor(colors["@border"]));
     palette.setColor(QPalette::Highlight, QColor(colors["@selection"]));
     palette.setColor(QPalette::PlaceholderText, QColor(colors["@muted"]));
     palette.setColor(QPalette::BrightText, dark ? QColor("#ff9297") : QColor("#b62b37"));

@@ -64,7 +64,7 @@ Open one or more files from the desktop or pass their paths on the command line.
 
 ### Workspace
 
-Drop an APK, a folder or a file into the window. The welcome screen lists up to six recent projects. Use the left toolbar or **View** to toggle panels. Single-click a project file to preview it. Double-click or start editing to keep it open. A dot marks unsaved changes. Right-click a tab to pin it, split the view or close other unpinned tabs. Middle-click a tab to close it.
+Drop an APK, a folder or a file into the window. The welcome screen lists up to six recent projects. Right-click one to open its folder, copy its path or remove it from the list. Delete removes the selected entry and leaves its files intact. Use the left toolbar or **View** to toggle panels. Single-click a project file to preview it. Double-click or start editing to keep it open. A dot marks unsaved changes. Right-click a tab to pin it, split the view or close other unpinned tabs. Middle-click a tab to close it.
 
 Drag a tab to reorder it or drop it near an editor edge to split the view. Click the file path below the editor to browse parent folders, sibling files and symbols. When you reopen APK Studio, it restores your projects, expanded folders, pinned tabs, cursor and scroll positions, folds and split layout.
 
@@ -92,9 +92,9 @@ Drag a tab to reorder it or drop it near an editor edge to split the view. Click
 | Alt+4 / Alt+5 / Alt+F12 | Toggle Console, Problems or Terminal |
 | Ctrl+, | Open Settings |
 
-On macOS use Command in place of Ctrl. Quick open supports fuzzy file names and prioritizes recent files. Click a scope above the search box to keep your query while switching between files, symbols, lines and commands. You can also start with `@` for symbols in this file, `#` for project Smali symbols, `:` followed by a line number to jump to that line, or `>` for commands. Use the arrow keys and Enter to choose a result, or Esc to cancel.
+On macOS use Command in place of Ctrl. Quick open supports fuzzy file names and prioritizes recent files. Click a scope above the search box or press Ctrl+Tab to keep your query while switching between files, symbols, lines and commands. Page Up and Page Down move through longer lists. You can also start with `@` for symbols in this file, `#` for project Smali symbols, `:` followed by a line number to jump to that line, or `>` for commands. Use the arrow keys and Enter to choose a result, or Esc to cancel.
 
-Use **Settings → Appearance** to change the theme, font, density or whitespace display while files are open. Enable **Reduce motion** to disable animated scrolling and transitions. Select **Tools** in the status bar to check versions or configure paths.
+Use **Settings → Appearance** to preview the theme, accent, editor font, density and whitespace display before saving. Enable **Reduce motion** to disable animated scrolling and transitions. Select **Tools** in the status bar to check versions or configure paths.
 
 ### Workspace customization
 

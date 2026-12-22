@@ -124,7 +124,7 @@ public:
         connect(copy,&QShortcut::activated,this,[this] {
             QStringList lines;
             for (auto row : list->selectedItems()) lines << row->data(0,Qt::UserRole).toString();
-            QApplication::clipboard()->setText(lines.join('\n'));
+            if (!lines.isEmpty()) Studio::copyText(list, lines.join('\n'));
         });
         connect(save,&QPushButton::clicked,this,[this] {
             auto path = QFileDialog::getSaveFileName(ui,tr("Export displayed logs"),"logcat.txt");

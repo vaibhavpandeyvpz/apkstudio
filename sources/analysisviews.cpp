@@ -13,15 +13,16 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QAbstractTableModel>
 #include <QApplication>
-#include <QClipboard>
 #include <QComboBox>
 #include <QFutureWatcher>
 #include <QHeaderView>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QStackedWidget>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
-#include <QShortcut>
+#include <QKeyEvent>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTimer>
@@ -88,9 +89,17 @@ public:
     QVariant data(const QModelIndex &idx, int role) const override {
         if (!idx.isValid() || !cell || idx.row() >= rows.size() || idx.column() >= headers.size()
             || (role != Qt::DisplayRole && role != Qt::ToolTipRole)) return {};
-        auto text = cell(rows.at(idx.row()), idx.column());
-        if (role == Qt::ToolTipRole) return text.left(1024).toHtmlEscaped();
-        return text.left(1024).replace('\n', " ↵ ").replace('\r', ' ');
+        auto text = cell(rows.at(idx.row()), idx.column()).left(1024);
+        if (idx.column() == stringColumn) {
+            // Only escape the visible preview. Filtering and copying use the original string.
+            static const QRegularExpression controls(R"([\x00-\x1f])");
+            if (text.trimmed().isEmpty() || text.contains(controls)) {
+                auto json = QJsonDocument(QJsonArray{text}).toJson(QJsonDocument::Compact);
+                text = QString::fromUtf8(json.mid(1, json.size()-2));
+            }
+        }
+        if (role == Qt::ToolTipRole) return text.toHtmlEscaped();
+        return text.replace('\n', " ↵ ").replace('\r', ' ');
     }
     void reset(int n, Cell read, const QString &query = {}) {
         beginResetModel();
@@ -105,6 +114,7 @@ public:
         endResetModel();
     }
     QList<int> rows;
+    int stringColumn = -1;
     Cell cell;
 private:
     void populate(const QString &search) {
@@ -138,12 +148,21 @@ public:
         connect(selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &idx) {
             if (selected && idx.isValid() && idx.row() < items->rows.size()) selected(items->rows.at(idx.row()));
         });
-        auto copy = new QShortcut(QKeySequence::Copy, this);
-        copy->setContext(Qt::WidgetShortcut);
-        connect(copy, &QShortcut::activated, this, [this] {
-            auto i = currentIndex();
-            if (i.isValid() && row() >= 0) QApplication::clipboard()->setText(items->cell(row(), i.column()));
-        });
+    }
+    // The built-in item view shortcut copies DisplayRole, which can be escaped or elided.
+    bool event(QEvent *event) override {
+        if (event->type() == QEvent::ShortcutOverride &&
+            static_cast<QKeyEvent *>(event)->matches(QKeySequence::Copy)) {
+            event->accept();
+            return true;
+        }
+        return QTreeView::event(event);
+    }
+    void keyPressEvent(QKeyEvent *event) override {
+        if (!event->matches(QKeySequence::Copy)) return QTreeView::keyPressEvent(event);
+        event->accept();
+        const auto index = currentIndex();
+        if (index.isValid() && row() >= 0) Studio::copyText(this, items->cell(row(), index.column()));
     }
     int row() const { return items->rows.value(currentIndex().row(), -1); }
     void pick(int index) {
@@ -568,8 +587,7 @@ class Pages final : public QObject, public Inspector {
         auto stack = page(right,0);
         signature = label();
         stack->addWidget(signature);
-        detail = new QTabWidget;
-        detail->setObjectName("MethodTabs");
+        detail = Studio::tabs("MethodTabs");
         instructions = source("Method instructions", "smali");
         detail->addTab(instructions, tr("Instructions"));
         java = source("Java preview", "java");
@@ -675,6 +693,7 @@ class Pages final : public QObject, public Inspector {
         layout->addLayout(tools);
         auto split = new QSplitter;
         strings = new List({tr("Index"),tr("Uses"),tr("String")}, "DEX strings");
+        strings->items->stringColumn = 2;
         strings->setColumnWidth(0,72);
         strings->setColumnWidth(1,62);
         strings->bind(stringFilter);
@@ -685,7 +704,14 @@ class Pages final : public QObject, public Inspector {
         side->addWidget(stringText);
         uses = new List({tr("Offset"),tr("Used in method")}, "String references");
         uses->setColumnWidth(0,75);
-        side->addWidget(uses);
+        auto references = new QStackedWidget;
+        auto empty = label();
+        empty->setAlignment(Qt::AlignCenter);
+        empty->setWordWrap(true);
+        empty->setProperty("secondary", true);
+        references->addWidget(empty);
+        references->addWidget(uses);
+        side->addWidget(references);
         side->setSizes({110,330});
         split->addWidget(side);
         split->setSizes({480,440});
@@ -693,10 +719,20 @@ class Pages final : public QObject, public Inspector {
         stringStatus = label();
         layout->addWidget(stringStatus);
         connect(stringFiles,&QComboBox::currentTextChanged,this,[this](const QString &s) { loadDex(s); });
-        strings->lost = [this] { stringText->clear(); uses->clear(); };
-        strings->selected = [this](int index) {
+        strings->lost = [this, empty, references] {
+            stringText->clear();
+            stringText->setPlaceholderText(tr("Select a string to see its full value."));
+            uses->clear();
+            empty->setText(tr("References will appear here."));
+            references->setCurrentWidget(empty);
+        };
+        strings->lost();
+        strings->selected = [this, empty, references](int index) {
+            stringText->setPlaceholderText(tr("Empty string"));
             stringText->setPlainText(data->strings.at(index));
             const auto refs = data->uses.value(index);
+            empty->setText(tr("No direct const-string uses for this value."));
+            references->setCurrentIndex(refs.isEmpty() ? 0 : 1);
             uses->items->reset(refs.size(),[this,refs](int i,int col) {
                 const auto &ref = refs.at(i);
                 if (!col) return pc(ref.offset);
@@ -766,8 +802,8 @@ class Pages final : public QObject, public Inspector {
     }
 
     void clearDex() {
-        for (auto list : {classes,members,strings,uses}) list->clear();
-        stringText->clear();
+        for (auto list : {classes,members,strings}) list->clear();
+        strings->lost();
         clearMethod();
         data.reset();
     }

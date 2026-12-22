@@ -94,6 +94,9 @@ QLayout *ApkDecompileDialog::buildForm(const QString &apk)
     layout->addRow(Studio::heading(tr("Project files")));
     layout->addRow(tr("APK"), m_EditApk = new QLineEdit(apk, this));
     m_EditApk->setReadOnly(true);
+    m_EditApk->setObjectName("PackagePath");
+    m_EditApk->addAction(Studio::icon("package_2"), QLineEdit::LeadingPosition);
+    m_EditApk->setCursorPosition(m_EditApk->text().size());
     m_EditApk->setToolTip(apk.toHtmlEscaped());
     auto output = new QHBoxLayout();
     output->setSpacing(8);

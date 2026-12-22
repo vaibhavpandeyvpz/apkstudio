@@ -8,7 +8,6 @@
 #include "sourcecodeedit.h"
 #include "studio.h"
 #include <QApplication>
-#include <QClipboard>
 #include <QTabWidget>
 #include <QDesktopServices>
 #include <QDir>
@@ -175,7 +174,7 @@ void MainWindow::setupTasks()
     m_OutputSign = add(tr("Sign…"), [this] { signApk(m_OutputPath); });
     m_OutputInstall = add(tr("Install…"), [this] { installApk(m_OutputPath); });
     add(tr("Reveal in folder"), [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(m_OutputPath).absolutePath())); });
-    add(tr("Copy path"), [this] { QApplication::clipboard()->setText(QDir::toNativeSeparators(m_OutputPath)); });
+    add(tr("Copy path"), [this] { Studio::copyText(m_TaskBar, QDir::toNativeSeparators(m_OutputPath)); });
     header->addWidget(m_OutputActions, 0, Qt::AlignRight);
     m_TaskBar->installEventFilter(this);
     layout->addWidget(m_TaskBar);

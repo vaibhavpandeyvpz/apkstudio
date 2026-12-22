@@ -79,8 +79,7 @@ void MainWindow::customize()
     dialog.setWindowTitle(tr("Customize workspace"));
     dialog.resize(700,550);
     auto layout = Studio::dialogLayout(&dialog);
-    auto pages = new QTabWidget;
-    pages->setObjectName("InspectorTabs");
+    auto pages = Studio::tabs();
     layout->addWidget(pages);
     auto shortcuts = new QWidget;
     auto box = new QVBoxLayout(shortcuts);

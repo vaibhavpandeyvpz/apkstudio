@@ -4,7 +4,78 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QSettings>
+#include <QApplication>
+#include <QStyleHints>
+#include <QPainter>
 #include "appearancesettingswidget.h"
+
+namespace {
+// Preview pending choices without changing the application palette or saved editor font.
+class EditorSample final : public QWidget
+{
+public:
+    EditorSample()
+    {
+        setObjectName("EditorSample");
+        setAccessibleName(tr("Editor preview"));
+        setMinimumHeight(100);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+
+    void display(const QMap<QString, QString> &colors, const QFont &editor, bool compact, bool spaces)
+    {
+        theme = colors;
+        code = editor;
+        showSpaces = spaces;
+        header = fontMetrics().height() + (compact ? 8 : 14);
+        setFixedHeight(header + 3 * qMin(40, QFontMetrics(code).height()) + 16);
+        update();
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto color = [this](const QString &key) { return QColor(theme.value(key)); };
+        const QRectF bounds = QRectF(rect()).adjusted(.5, .5, -.5, -.5);
+        p.setPen(color("@border"));
+        p.setBrush(color("@chrome"));
+        p.drawRoundedRect(bounds, 6, 6);
+        p.setClipRect(rect().adjusted(1, 1, -1, -1));
+        const auto title = QStringLiteral("MainActivity.smali");
+        const int tabWidth = fontMetrics().horizontalAdvance(title) + 28;
+        p.fillRect(1, 1, tabWidth, header, color("@base"));
+        p.fillRect(1, header - 2, tabWidth, 2, color("@accent"));
+        p.setPen(color("@text"));
+        p.drawText(QRect(1, 0, tabWidth, header), Qt::AlignCenter, title);
+        p.setPen(color("@muted"));
+        p.drawText(QRect(tabWidth + 10, 0, width() - tabWidth - 22, header),
+                   Qt::AlignRight | Qt::AlignVCenter, tr("Preview"));
+        p.fillRect(1, header, width()-2, height()-header-1, color("@base"));
+        p.setFont(code);
+        const int h = QFontMetrics(code).height();
+        const int gutter = QFontMetrics(code).horizontalAdvance("0") + 24;
+        const QStringList lines {".method public onStart()V", showSpaces ? "····return-void" : "    return-void", ".end method"};
+        for (int row = 0; row < lines.size(); ++row) {
+            const int y = header + 8 + row * h;
+            if (row == 1) {
+                p.fillRect(1, y, width()-2, h, color("@selection"));
+                p.fillRect(1, y, 2, h, color("@accent"));
+            }
+            p.setPen(color(row == 1 ? "@accent" : "@muted"));
+            p.drawText(QRect(0, y, gutter, h), Qt::AlignCenter, QString::number(row + 1));
+            p.setPen(color("@text"));
+            p.drawText(QRect(gutter + 6, y, width(), h), Qt::AlignLeft | Qt::AlignVCenter, lines[row]);
+        }
+    }
+
+private:
+    QMap<QString, QString> theme;
+    QFont code;
+    bool showSpaces = false;
+    int header = 0;
+};
+}
 
 AppearanceSettingsWidget::AppearanceSettingsWidget(QWidget *parent)
     : QWidget(parent)
@@ -56,6 +127,24 @@ QLayout *AppearanceSettingsWidget::buildForm()
     m_ComboEditorFont->setCurrentText(Studio::editorFont().family());
     m_SpinEditorFontSize->setValue(Studio::editorFont().pointSize());
     m_CheckShowWhitespaces->setChecked(settings.value("editor_whitespaces", false).toBool());
+    auto sample = new EditorSample;
+    layout->addRow(sample);
+    const auto preview = [this, sample, system, accent] {
+        const bool dark = system->isChecked() ? qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark
+                                               : m_RadioThemeDark->isChecked();
+        auto font = m_ComboEditorFont->currentFont();
+        font.setPointSize(m_SpinEditorFontSize->value());
+        sample->display(Studio::themeColors(dark, accent->currentIndex()), font, m_Density->currentIndex() == 1,
+                        m_CheckShowWhitespaces->isChecked());
+    };
+    for (auto theme : {system, light, m_RadioThemeDark})
+        connect(theme, &QRadioButton::toggled, this, preview);
+    connect(m_Density, &QComboBox::currentIndexChanged, this, preview);
+    connect(accent, &QComboBox::currentIndexChanged, this, preview);
+    connect(m_ComboEditorFont, &QFontComboBox::currentFontChanged, this, preview);
+    connect(m_SpinEditorFontSize, &QSpinBox::valueChanged, this, preview);
+    connect(m_CheckShowWhitespaces, &QCheckBox::toggled, this, preview);
+    preview();
     return layout;
 }
 

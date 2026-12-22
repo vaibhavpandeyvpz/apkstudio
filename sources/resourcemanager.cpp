@@ -202,8 +202,7 @@ void MainWindow::resourcesWindow()
     unused->setEnabled(false);
     top->addWidget(missing);
     top->addWidget(unused);
-    auto tabs = new QTabWidget;
-    tabs->setObjectName("InspectorTabs");
+    auto tabs = Studio::tabs();
     layout->addWidget(tabs,1);
     QList<Grid *> grids;
     QList<QTableView *> tables;

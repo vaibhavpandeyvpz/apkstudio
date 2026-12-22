@@ -146,7 +146,8 @@ void MainWindow::closeSplit()
         auto panel = m_Split->parentWidget();
         m_Split = nullptr;
         m_SplitActive = false;
-        m_TabEditors->tabBar()->setStyleSheet({});
+        m_TabEditors->tabBar()->setProperty("inactiveSplit", false);
+        m_TabEditors->tabBar()->update();
         m_ClearSplit->setEnabled(false);
         delete panel;
         handleTabChanged(m_TabEditors->currentIndex());

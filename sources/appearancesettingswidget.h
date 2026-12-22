@@ -3,6 +3,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFontComboBox>
 #include <QSpinBox>
 #include <QLineEdit>
 #include <QRadioButton>
@@ -17,7 +18,7 @@ private:
     QCheckBox *m_CheckShowWhitespaces;
     QComboBox *m_Density;
     QCheckBox *m_ReduceMotion;
-    QComboBox *m_ComboEditorFont;
+    QFontComboBox *m_ComboEditorFont;
     QRadioButton *m_RadioThemeDark;
     QSpinBox *m_SpinEditorFontSize;
     QLayout *buildForm();

@@ -6,6 +6,8 @@
 #include <QApplication>
 #include <algorithm>
 #include <QDir>
+#include <QDesktopServices>
+#include <QTextLayout>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
 #include <QStatusBar>
@@ -25,6 +27,76 @@ QString shortcut(QAction *action)
 {
     return action->shortcut().toString(QKeySequence::NativeText);
 }
+
+// Keep the original item text for keyboard navigation, accessibility and copying.
+class MatchDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QString term;
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QStyleOptionViewItem row(option);
+        initStyleOption(&row, index);
+        const auto style = row.widget->style();
+        const auto text = row.text;
+        auto bounds = style->subElementRect(QStyle::SE_ItemViewItemText, &row, row.widget);
+        row.text.clear();
+        style->drawControl(QStyle::CE_ItemViewItem, &row, painter, row.widget);
+        if (text.isEmpty()) return;
+        bounds.adjust(4, 0, -4, 0);
+        painter->save();
+        painter->setClipRect(row.rect);
+        painter->setPen(index.column() ? Studio::muted() : row.palette.text().color());
+        if (index.column() == 2) {
+            const int width = qMin(row.fontMetrics.horizontalAdvance(text) + 12, bounds.width());
+            const int h = row.fontMetrics.height() + 4;
+            const auto badge = QStyle::visualRect(row.direction, bounds,
+                QRect(bounds.right() - width, bounds.center().y() - h / 2, width, h));
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setBrush(row.palette.button());
+            painter->setPen(row.palette.mid().color());
+            painter->drawRoundedRect(badge, 4, 4);
+            painter->setPen(row.palette.text().color());
+            painter->drawText(badge, Qt::AlignCenter, text);
+        } else {
+            const auto visible = row.fontMetrics.elidedText(text, Qt::ElideMiddle, qMax(0, bounds.width() - 5));
+            QTextLayout run(visible, row.font);
+            QTextCharFormat match;
+            match.setForeground(row.palette.link());
+            match.setFontWeight(QFont::DemiBold);
+            QList<QTextLayout::FormatRange> ranges;
+            const int start = visible.indexOf(term, 0, Qt::CaseInsensitive);
+            if (!term.isEmpty() && start >= 0) {
+                ranges.append({start, int(term.size()), match});
+            } else if (!index.column() && !term.isEmpty() && term.size() <= visible.size()) {
+                int pos = 0;
+                for (const auto c : term) {
+                    pos = visible.indexOf(c, pos, Qt::CaseInsensitive);
+                    if (pos < 0) { ranges.clear(); break; }
+                    ranges.append({pos++, 1, match});
+                }
+            }
+            run.setFormats(ranges);
+            run.beginLayout();
+            auto line = run.createLine();
+            if (line.isValid()) line.setLineWidth(bounds.width());
+            run.endLayout();
+            painter->setClipRect(bounds, Qt::IntersectClip);
+            run.draw(painter, QPointF(bounds.x(), bounds.y() + (bounds.height() - run.boundingRect().height()) / 2));
+        }
+        painter->restore();
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        auto hint = QStyledItemDelegate::sizeHint(option, index);
+        if (index.column() == 2) hint.rwidth() += 18;
+        if (index.column() == 1) hint.rwidth() += 14;
+        return hint;
+    }
+};
 
 class RecentProjectDelegate final : public QStyledItemDelegate
 {
@@ -50,9 +122,15 @@ public:
         painter->save();
         const auto bounds = row.rect;
         const auto visual = [&](const QRect &rect) { return QStyle::visualRect(row.direction, bounds, rect); };
-        icon.paint(painter, visual(QRect(bounds.left()+10, bounds.center().y()-9, 20, 20)));
+        const bool active = row.state & (QStyle::State_MouseOver | QStyle::State_Selected);
+        icon.paint(painter, visual(QRect(bounds.left()+12, bounds.center().y()-9, 20, 20)),
+                   Qt::AlignCenter, QIcon::Normal, active ? QIcon::On : QIcon::Off);
+        if (active) {
+            Studio::icon(row.direction == Qt::RightToLeft ? "arrow_back" : "arrow_forward")
+                .paint(painter, visual(QRect(bounds.right()-28, bounds.center().y()-8, 16, 16)));
+        }
         const int h = row.fontMetrics.height();
-        const QRect label(bounds.left()+42, bounds.top()+6, qMax(0, bounds.width()-52), h);
+        const QRect label(bounds.left()+42, bounds.top()+6, qMax(0, bounds.width()-80), h);
         auto bold = row.font;
         bold.setWeight(QFont::DemiBold);
         painter->setFont(bold);
@@ -244,9 +322,9 @@ QWidget *MainWindow::buildCentralWidget()
     auto layout = new QVBoxLayout(area);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    m_TabEditors = new QTabWidget(area);
-    m_TabEditors->setObjectName("Editors");
+    m_TabEditors = Studio::tabs("Editors", area);
     m_TabEditors->setDocumentMode(true);
+    m_TabEditors->tabBar()->setDrawBase(false);
     m_TabEditors->setMovable(true);
     m_TabEditors->setTabsClosable(true);
     m_TabEditors->setElideMode(Qt::ElideMiddle);
@@ -308,7 +386,7 @@ QWidget *MainWindow::buildWelcome()
     welcome->setWidget(page);
     auto center = new QVBoxLayout(page);
     auto body = new QWidget(page);
-    body->setMaximumWidth(620);
+    body->setMaximumWidth(690);
     auto layout = new QVBoxLayout(body);
     layout->setSpacing(12);
     auto title = new QLabel(tr("APK Studio"), body);
@@ -330,7 +408,7 @@ QWidget *MainWindow::buildWelcome()
     branding->addLayout(identity, 1);
     branding->setSpacing(14);
     layout->addLayout(branding);
-    auto intro = new QLabel(tr("Drop an APK, a DEX file or a project folder here."), body);
+    auto intro = new QLabel(tr("Drop a package, source file or project folder here."), body);
     intro->setProperty("secondary", true);
     intro->setWordWrap(true);
     identity->addWidget(intro);
@@ -338,9 +416,14 @@ QWidget *MainWindow::buildWelcome()
     auto launch = new QHBoxLayout;
     m_ActionInspect->setIconText(tr("Inspect APK"));
     m_ActionInspect->setToolTip(tr("Explore an APK or split packages without decompiling."));
+    launch->setSpacing(10);
     for (auto action : {m_ActionApk, m_ActionInspect, m_ActionFolder}) {
         auto button = Studio::button(action, body, true);
+        const auto summary = action == m_ActionApk ? tr("Decode into a project")
+            : action == m_ActionInspect ? tr("Browse without decoding") : tr("Resume a project");
         button->setProperty("launch", true);
+        button->setProperty("summary", summary);
+        button->setAccessibleDescription(summary);
         button->setIconSize(QSize(20, 20));
         if (action == m_ActionApk) {
             button->setObjectName("StartApk");
@@ -380,6 +463,38 @@ QWidget *MainWindow::buildWelcome()
         } else {
             refreshRecent();
         }
+    });
+    m_Recent->setContextMenuPolicy(Qt::CustomContextMenu);
+    const auto forget = [this](const QString &path) {
+        QSettings settings;
+        auto recent = settings.value("recent_projects").toStringList();
+        recent.removeAll(path);
+        settings.setValue("recent_projects", recent);
+        refreshRecent();
+    };
+    auto remove = new QShortcut(QKeySequence::Delete, m_Recent);
+    remove->setContext(Qt::WidgetShortcut);
+    connect(remove, &QShortcut::activated, this, [this, forget] {
+        const int row = m_Recent->currentRow();
+        if (auto item = m_Recent->currentItem()) {
+            forget(item->data(Qt::UserRole).toString());
+            m_Recent->setCurrentRow(qMin(row, m_Recent->count() - 1));
+        }
+    });
+    connect(m_Recent, &QListWidget::customContextMenuRequested, this, [this, forget](QPoint point) {
+        auto item = m_Recent->itemAt(point);
+        if (!item) return;
+        const auto path = item->data(Qt::UserRole).toString();
+        QMenu menu(this);
+        menu.addAction(Studio::icon("folder_open"), tr("Open project"), this, [this, path] { openProject(path); });
+        menu.addAction(Studio::icon("open_in_new"), tr("Show in file manager"), this,
+                       [path] { QDesktopServices::openUrl(QUrl::fromLocalFile(path)); });
+        menu.addAction(Studio::icon("content_copy"), tr("Copy path"), this,
+                       [this, path] { Studio::copyText(this, QDir::toNativeSeparators(path)); });
+        menu.addSeparator();
+        menu.addAction(Studio::icon("close"), tr("Remove from recent projects"), this,
+                       [forget, path] { forget(path); });
+        menu.exec(m_Recent->viewport()->mapToGlobal(point));
     });
     recentLayout->addWidget(m_Recent);
     layout->addWidget(m_RecentPanel);
@@ -517,7 +632,9 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
     auto layout = Studio::dialogLayout(&dialog);
     auto modes = new QTabBar(&dialog);
     modes->setObjectName("QuickModes");
+    Studio::trackTabs(modes);
     modes->setAccessibleName(tr("Search scope"));
+    modes->setToolTip(tr("Switch scope with %1").arg(QKeySequence(Qt::CTRL | Qt::Key_Tab).toString(QKeySequence::NativeText)));
     modes->setDrawBase(false);
     modes->setExpanding(false);
     modes->setUsesScrollButtons(true);
@@ -537,6 +654,8 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
     layout->addWidget(query);
     auto results = new QTreeWidget(&dialog);
     results->setAccessibleName(tr("Search results"));
+    auto delegate = new MatchDelegate(results);
+    results->setItemDelegate(delegate);
     results->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     results->setRootIsDecorated(false);
     results->setUniformRowHeights(true);
@@ -600,6 +719,7 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
             ? QHeaderView::ResizeToContents : QHeaderView::Stretch);
         if (!mode.isNull()) text = text.mid(1).trimmed();
         text.replace('\\', '/');
+        delegate->term = text;
         struct Hit { int score; Entry entry; };
         QList<Hit> hits;
         auto add = [&](const Entry &entry, int bonus = 0) {
@@ -735,14 +855,23 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
     connect(query, &QLineEdit::textChanged, &dialog, search);
     connect(query, &QLineEdit::returnPressed, &dialog, [&] { if (results->currentItem()) dialog.accept(); });
     connect(results, &QTreeWidget::itemActivated, &dialog, &QDialog::accept);
-    for (auto key : {Qt::Key_Up, Qt::Key_Down}) {
+    for (int step : {-1, 1}) {
+        auto cycle = new QShortcut(step > 0 ? QKeySequence(Qt::CTRL | Qt::Key_Tab)
+                                            : QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), &dialog);
+        connect(cycle, &QShortcut::activated, modes, [modes, step] {
+            modes->setCurrentIndex((modes->currentIndex() + modes->count() + step) % modes->count());
+        });
+    }
+    for (auto key : {Qt::Key_Up, Qt::Key_Down, Qt::Key_PageUp, Qt::Key_PageDown}) {
         auto move = new QShortcut(QKeySequence(key), query);
         move->setContext(Qt::WidgetShortcut);
         connect(move, &QShortcut::activated, &dialog, [results, key] {
-            int index = results->indexOfTopLevelItem(results->currentItem()) + (key == Qt::Key_Up ? -1 : 1);
-            if (auto next = results->topLevelItem(index)) {
-                results->setCurrentItem(next);
-            }
+            auto current = results->currentItem();
+            if (!current) return;
+            const int page = qMax(1, results->viewport()->height() / qMax(1, results->visualItemRect(current).height()) - 1);
+            const int delta = key == Qt::Key_Up ? -1 : key == Qt::Key_Down ? 1 : key == Qt::Key_PageUp ? -page : page;
+            const int index = qBound(0, results->indexOfTopLevelItem(current) + delta, results->topLevelItemCount() - 1);
+            results->setCurrentItem(results->topLevelItem(index));
         });
     }
     if (commands || (initial.isEmpty() && !m_TabEditors->count() && !m_ProjectsTree->topLevelItemCount())) {

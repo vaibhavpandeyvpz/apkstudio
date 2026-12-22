@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QGraphicsOpacityEffect>
+#include <QPropertyAnimation>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QScopedValueRollback>
@@ -22,11 +23,28 @@ void showTabActions(QTabBar *bar, int hovered)
         if (!close) close = bar->tabButton(i, QTabBar::LeftSide);
         if (!close) continue;
         auto effect = qobject_cast<QGraphicsOpacityEffect *>(close->graphicsEffect());
+        const bool visible = i == hovered || i == bar->currentIndex() || close->hasFocus();
         if (!effect) {
             effect = new QGraphicsOpacityEffect(close);
+            effect->setOpacity(visible ? 1.0 : 0.0);
             close->setGraphicsEffect(effect);
         }
-        effect->setOpacity(i == hovered || i == bar->currentIndex() || close->hasFocus() ? 1.0 : 0.0);
+        // An invisible close target should select the tab just like its label.
+        close->setAttribute(Qt::WA_TransparentForMouseEvents, !visible);
+        auto fade = effect->findChild<QPropertyAnimation *>();
+        if (!visible || i == bar->currentIndex() || close->hasFocus() || qApp->property("reducedMotion").toBool()) {
+            if (fade) fade->stop();
+            effect->setOpacity(visible ? 1.0 : 0.0);
+        } else if (effect->opacity() == 0) {
+            if (!fade) {
+                fade = new QPropertyAnimation(effect, "opacity", effect);
+                fade->setDuration(100);
+                fade->setEasingCurve(QEasingCurve::OutCubic);
+                fade->setStartValue(0.0);
+                fade->setEndValue(1.0);
+            }
+            fade->start();
+        }
     }
 }
 }

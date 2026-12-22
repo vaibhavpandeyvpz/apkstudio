@@ -2,6 +2,8 @@
 #include "builddialog.h"
 #include "apkrecompileworker.h"
 #include <QCheckBox>
+#include <QApplication>
+#include <QToolButton>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -73,12 +75,30 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
         path->setTextFormat(Qt::PlainText);
         path->setTextInteractionFlags(Qt::TextSelectableByMouse);
         path->setWordWrap(true);
-        form->addRow(tr("Output APK"), path);
-        const auto refresh = [this, path, build, folder, signedBuild = deploy || sign] {
+        path->setObjectName("OutputPath");
+        auto outputPanel = new QWidget;
+        outputPanel->setObjectName("BuildOutput");
+        auto outputRow = new QHBoxLayout(outputPanel);
+        outputRow->setContentsMargins(10, 6, 6, 6);
+        auto icon = new QLabel;
+        icon->setPixmap(Studio::icon("package_2").pixmap(18));
+        outputRow->addWidget(icon);
+        outputRow->addWidget(path, 1);
+        auto copy = new QToolButton;
+        copy->setObjectName("CopyOutput");
+        copy->setIcon(Studio::icon("content_copy"));
+        copy->setToolTip(tr("Copy output path"));
+        copy->setAccessibleName(copy->toolTip());
+        outputRow->addWidget(copy);
+        connect(copy, &QToolButton::clicked, path, [path] { Studio::copyText(path, path->text()); });
+        form->addRow(tr("Output APK"), outputPanel);
+        const auto refresh = [this, path, copy, build, folder, signedBuild = deploy || sign] {
             QString error;
             const auto output = signedBuild ? ApkRecompileWorker::signedOutputPath(folder, arguments(), error)
                                             : ApkRecompileWorker::outputPath(folder, arguments(), error);
             path->setText(error.isEmpty() ? QDir::toNativeSeparators(output) : error);
+            Studio::fieldError(path, error);
+            copy->setEnabled(error.isEmpty());
             Studio::fieldError(m_Extra, error);
             build->setEnabled(error.isEmpty());
         };

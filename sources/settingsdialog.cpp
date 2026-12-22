@@ -2,6 +2,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QScrollArea>
+#include <QScreen>
 #include "studio.h"
 #include "settingsdialog.h"
 #include "fileassociations.h"
@@ -46,7 +47,10 @@ SettingsDialog::SettingsDialog(const int page, QWidget *parent)
     });
     layout->addWidget(buildButtonBox());
     setAttribute(Qt::WA_DeleteOnClose);
-    resize(800, 500);
+    // Fit the appearance preview on desktop displays. Pages still scroll on smaller screens.
+    const auto available = screen()->availableGeometry().size() - QSize(40, 64);
+    const int height = qMax(500, m_AppearanceSettingsWidget->sizeHint().height() + 138);
+    resize(QSize(800, height).boundedTo(available));
     setWindowTitle(tr("Settings"));
     if (page != 0) {
         m_OptionsList->setCurrentRow(page);

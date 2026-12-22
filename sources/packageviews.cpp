@@ -9,7 +9,6 @@
 #include "studio.h"
 #include "deviceselectiondialog.h"
 #include <QApplication>
-#include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QFileDialog>
@@ -151,8 +150,7 @@ void MainWindow::inspectPackages(const QStringList &paths, std::shared_ptr<QTemp
         delete progress;
         delete layout->takeAt(1);
         status->setText(tr("Android App Bundle   ·   Read-only inspection"));
-        auto tabs = new QTabWidget;
-        tabs->setObjectName("InspectorTabs");
+        auto tabs = Studio::tabs();
         layout->addWidget(tabs, 1);
         auto explorer = ApkAnalysis::addPages(tabs);
         explorer->openSource = [this](const QString &type, const QString &signature) {
@@ -234,8 +232,7 @@ void MainWindow::populateInspector(QWidget *host, const QList<Packages::Part> &p
     info->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     info->setUniformRowHeights(false);
     info->setWordWrap(true);
-    auto tabs = new QTabWidget;
-    tabs->setObjectName("InspectorTabs");
+    auto tabs = Studio::tabs();
     tabs->addTab(info, Studio::icon("info"), tr("Overview"));
     auto explorer = ApkAnalysis::addPages(tabs);
     explorer->openSource = [this](const QString &type, const QString &signature) {
@@ -484,8 +481,8 @@ public:
                 connect(action, &QAction::triggered, b, &QPushButton::click);
             }
             const auto action = menu.exec(tree->viewport()->mapToGlobal(pos));
-            if (action == copyId) QApplication::clipboard()->setText(app.package);
-            if (action == copyPath) QApplication::clipboard()->setText(app.path);
+            if (action == copyId) Studio::copyText(this, app.package);
+            if (action == copyPath) Studio::copyText(this, app.path);
         });
         delay.setSingleShot(true);
         delay.setInterval(120);

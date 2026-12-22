@@ -4,7 +4,6 @@
 #include "studio.h"
 
 #include <QApplication>
-#include <QClipboard>
 #include <QDateTime>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -178,7 +177,7 @@ DeviceExplorer::DeviceExplorer(DeviceManager *manager) : QDialog(manager), m_Man
     });
     connect(m_Copy, &QAction::triggered, this, [this] {
         const auto selected = paths();
-        QApplication::clipboard()->setText(selected.isEmpty() ? m_Folder : selected.join('\n'));
+        Studio::copyText(this, selected.isEmpty() ? m_Folder : selected.join('\n'));
     });
     connect(m_Push, &QAction::triggered, this, [this] { m_Manager->push(destination()); });
     connect(m_Pull, &QAction::triggered, this, [this] { m_Manager->pull(paths()); });
