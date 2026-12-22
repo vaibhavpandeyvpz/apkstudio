@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -13,6 +15,8 @@
 #include "deviceexplorer.h"
 #include "processutils.h"
 #include "packages.h"
+#include "apkanalysis.h"
+#include <QXmlStreamReader>
 
 class ProcessTests : public QObject
 {
@@ -73,6 +77,79 @@ private slots:
         QVERIFY(!DeviceFs::validName(QString("a") + QChar::Null + "b"));
         QVERIFY(DeviceFs::validName(".hidden"));
         QCOMPARE(DeviceFs::quote("/sdcard/it's $(test);"), QString("'/sdcard/it'\\''s $(test);'"));
+    }
+
+    void binaryXmlBounds()
+    {
+        QString error;
+        for (const auto &invalid : {"", "0300080010000000", "03000800100000000100080000000000",
+                                     "03000800100000000201080008000000"}) {
+            QVERIFY(ApkAnalysis::decodeXml(QByteArray::fromHex(invalid), error).isEmpty());
+            QVERIFY(!error.isEmpty());
+        }
+        QCOMPARE(ApkAnalysis::decodeXml("<manifest/>", error), QString("<manifest/>"));
+        QVERIFY(error.isEmpty());
+    }
+
+    void dexBranchTargets()
+    {
+        ApkAnalysis::Dex dex;
+        // A code item at offset 4 with if-eqz, const-string, goto and return-void.
+        dex.bytes = QByteArray(16, '\0') + QByteArray::fromHex("06000000 3800 0500 1a01 0000 28fe 0e00");
+        dex.strings << "example";
+        dex.definitions.append({"LExample;", "method()V", 4});
+        const auto code = ApkAnalysis::code(dex, 0);
+        QVERIFY2(code.error.isEmpty(), qPrintable(code.error));
+        QCOMPARE(code.instructions.size(), 4);
+        QCOMPARE(code.instructions.at(1).offset, 2);
+        QVERIFY(code.instructions.at(1).text.contains("example"));
+        QVERIFY(code.instructions.at(0).text.endsWith("0005"));
+        QVERIFY(code.instructions.at(2).text.endsWith("0002"));
+        dex.bytes[22] = 3; // Branch into the middle of const-string.
+        QVERIFY(!ApkAnalysis::code(dex, 0).error.isEmpty());
+        dex.bytes.chop(1);
+        QVERIFY(!ApkAnalysis::code(dex, 0).error.isEmpty());
+    }
+
+    void inspectLocalPackage()
+    {
+        const auto file = qEnvironmentVariable("APKSTUDIO_TEST_APK");
+        if (file.isEmpty()) QSKIP("Set APKSTUDIO_TEST_APK to a local APK with resources and bytecode.");
+        const auto res = ApkAnalysis::resources(file);
+        QVERIFY2(res->error.isEmpty(), qPrintable(res->error));
+        QVERIFY2(res->tableError.isEmpty(), qPrintable(res->tableError));
+        QVERIFY(!res->rows.isEmpty());
+        QVERIFY(!res->metadata.value("package").toString().isEmpty());
+        QVERIFY(res->xmlFiles.contains("AndroidManifest.xml"));
+        QVERIFY(ApkAnalysis::resources(file) == res);
+        QString error;
+        QXmlStreamReader xml(ApkAnalysis::xmlFile(file, "AndroidManifest.xml", error));
+        while (!xml.atEnd()) xml.readNext();
+        QVERIFY(!xml.hasError());
+        const auto data = ApkAnalysis::dex(file, "classes.dex");
+        QVERIFY2(data->error.isEmpty(), qPrintable(data->error));
+        QVERIFY(!data->classes.isEmpty());
+        QVERIFY(!data->definitions.isEmpty());
+        QVERIFY(ApkAnalysis::dex(file, "classes.dex") == data);
+        for (auto i = data->uses.cbegin(); i != data->uses.cend(); ++i) {
+            for (const auto &use : i.value()) {
+                const auto code = ApkAnalysis::code(*data, use.method);
+                QVERIFY2(code.error.isEmpty(), qPrintable(code.error));
+                QVERIFY(std::any_of(code.instructions.begin(), code.instructions.end(), [&](const auto &row) {
+                    return row.offset == use.offset && row.text.startsWith("const-string");
+                }));
+            }
+        }
+        const auto copy = temp.filePath("cache.apk");
+        QVERIFY(QFile::copy(file, copy));
+        const auto cached = ApkAnalysis::resources(copy);
+        QFile output(copy);
+        QVERIFY(output.open(QIODevice::ReadWrite));
+        QVERIFY(output.setFileTime(QFileInfo(copy).lastModified().addSecs(-10), QFileDevice::FileModificationTime));
+        output.close();
+        const auto refreshed = ApkAnalysis::resources(copy);
+        QVERIFY(refreshed != cached);
+        QVERIFY(refreshed->error.isEmpty());
     }
 
     void installedAppsForActiveUser()

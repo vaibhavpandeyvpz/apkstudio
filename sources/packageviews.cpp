@@ -1,5 +1,7 @@
 #include "mainwindow.h"
 #include "packages.h"
+#include "apkanalysis.h"
+#include <QTabWidget>
 #include "studio.h"
 #include "deviceselectiondialog.h"
 #include <QApplication>
@@ -106,7 +108,7 @@ void MainWindow::inspectPackages(const QStringList &paths, bool temporary, bool 
     QDialog dialog(owner ? owner : this);
     dialog.setObjectName("PackageInspector");
     dialog.setWindowTitle(tr("Package inspector"));
-    dialog.resize(800, 570);
+    dialog.resize(1060, 700);
     QTemporaryDir work;
     QList<Packages::Part> parts;
     QString error;
@@ -129,7 +131,7 @@ void MainWindow::inspectPackages(const QStringList &paths, bool temporary, bool 
     layout->addLayout(header);
     auto entries = table({tr("APK"), tr("Split"), tr("Type"), tr("Size")});
     entries->setAccessibleName(tr("Select APKs to export, install or merge"));
-    entries->setMaximumHeight(160);
+    entries->setMaximumHeight(115);
     layout->addWidget(entries);
     entries->setVisible(parts.size() > 1);
     int base = 0;
@@ -147,11 +149,16 @@ void MainWindow::inspectPackages(const QStringList &paths, bool temporary, bool 
     info->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     info->setUniformRowHeights(false);
     info->setWordWrap(true);
-    layout->addWidget(info, 1);
+    auto tabs = new QTabWidget;
+    tabs->setObjectName("InspectorTabs");
+    tabs->addTab(info, Studio::icon("info"), tr("Overview"));
+    auto explorer = ApkAnalysis::addPages(tabs);
+    layout->addWidget(tabs, 1);
     connect(entries, &QTreeWidget::currentItemChanged, &dialog, [&](QTreeWidgetItem *item) {
         if (!item) return;
         const auto &part = parts.at(entries->indexOfTopLevelItem(item));
         const auto data = part.details;
+        explorer->select(part.path, data);
         const auto value = [&](const QString &key) { return data.value(key).toString(); };
         const auto list = [&](const QString &key) { return data.value(key).toVariant().toStringList().join(", "); };
         info->clear();
@@ -390,7 +397,6 @@ private:
             const auto result = watcher->result();
             watcher->deleteLater();
             refresh->setEnabled(true);
-            labelsAvailable = Packages::canReadLabels();
             tree->setSortingEnabled(false);
             const auto appIcon = Studio::icon("package_2");
             const auto systemIcon = Studio::icon("android");
@@ -474,7 +480,6 @@ private:
                                                                                    : tr("%1 APKs").arg(paths.size()));
             const auto size = part.size;
             if (size > 0) info << tr("Base %1").arg(locale().formattedDataSize(size));
-            if (!labelsAvailable) info << tr("Set ANDROID_HOME for app names and icons");
             subtitle->setToolTip(paths.join("\n").toHtmlEscaped());
         }
         subtitle->setText(info.join("   ·   "));
@@ -572,7 +577,6 @@ private:
     QTimer delay;
     int generation = 0;
     bool loading = false;
-    bool labelsAvailable = false;
     bool hasMatches = false;
     QLineEdit *search;
     QComboBox *type;

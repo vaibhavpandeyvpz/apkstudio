@@ -1,4 +1,5 @@
 #include "packages.h"
+#include "apkanalysis.h"
 #include "apkdecompileworker.h"
 #include "apkrecompileworker.h"
 #include "processutils.h"
@@ -8,6 +9,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QSslCertificate>
 #include <QTemporaryDir>
 #include <QVersionNumber>
 #include <QtCore/private/qzipreader_p.h>
@@ -92,11 +94,6 @@ static QString aaptPath()
 #endif
 }
 
-bool canReadLabels()
-{
-    return !aaptPath().isEmpty();
-}
-
 bool validId(const QString &name)
 {
     static const QRegularExpression id(R"(\A[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*\z)");
@@ -120,7 +117,7 @@ bool inspect(const QString &path, Part &part, QString &error, bool verify)
     part.name = QFileInfo(path).fileName();
     QZipReader zip(part.path);
     if (!zip.isReadable() || !zip.count()) return fail(error, "Not a readable APK: " + path);
-    QStringList dex, abis, permissions;
+    QStringList dex, abis;
     QMap<QString, qint64> groups;
     bool manifest = false;
     static const QRegularExpression classes(R"(^classes\d*\.dex$)");
@@ -139,49 +136,95 @@ bool inspect(const QString &path, Part &part, QString &error, bool verify)
     abis.removeDuplicates();
     QJsonObject breakdown;
     for (auto it = groups.cbegin(); it != groups.cend(); ++it) breakdown.insert(it.key(), it.value());
-    const auto aapt = aaptPath();
-    if (aapt.isEmpty()) return fail(error, "Android SDK Build Tools not found. Set ANDROID_HOME or add aapt to PATH.");
-    QString text;
-    // Resource-only configuration splits sometimes have no application label.
-    capture(aapt, {"dump", "badging", part.path}, text, error);
-    part.package = field(text, "^package: name='([^']+)'");
-    part.version = field(text, "^package: .*versionCode='([^']+)'");
-    part.split = field(text, "^package: .*split='([^']+)'");
-    if (part.package.isEmpty() || part.version.isEmpty() || text.contains("split='")) {
-        QString tree;
-        if (!capture(aapt, {"dump", "xmltree", part.path, "AndroidManifest.xml"}, tree, error)) return false;
-        const auto root = tree.section("\n    E:", 0, 0);
-        part.package = field(root, " A: package=\"([^\"]+)\"");
-        part.split = field(root, " A: split=\"([^\"]+)\"");
-        const auto version = field(root, " A: android:versionCode.*=\\(type 0x\\w+\\)0x([0-9a-fA-F]+)");
-        if (!version.isEmpty()) part.version = QString::number(version.toULongLong(nullptr, 16));
-    }
-    if (!validId(part.package)) return fail(error, "Cannot identify the package in " + part.name);
-    auto matches = QRegularExpression("^uses-permission[^:]*: name='([^']+)'", QRegularExpression::MultilineOption).globalMatch(text);
-    while (matches.hasNext()) permissions << matches.next().captured(1);
-    const auto icon = field(text, "^application: .*icon='([^']+)'");
-    for (const auto &entry : zip.fileInfoList()) {
-        if (entry.filePath == icon && entry.isFile && entry.size <= 4*1024*1024) part.icon = zip.fileData(icon);
+    const auto native = ApkAnalysis::resources(part.path);
+    auto details = native->metadata;
+    part.package = details.value("package").toString();
+    part.version = details.value("versionCode").toString();
+    part.split = details.value("split").toString();
+    part.icon = native->icon;
+    if (!validId(part.package) || part.version.isEmpty() || !native->tableError.isEmpty()) {
+        const auto aapt = aaptPath();
+        if (aapt.isEmpty() && !validId(part.package))
+            return fail(error, native->error.isEmpty() ? "Cannot read the Android manifest." : native->error);
+        if (!aapt.isEmpty()) {
+            QString text;
+            QStringList permissions;
+            // Resource-only configuration splits sometimes have no application label.
+            capture(aapt, {"dump", "badging", part.path}, text, error);
+            part.package = field(text, "^package: name='([^']+)'");
+            part.version = field(text, "^package: .*versionCode='([^']+)'");
+            part.split = field(text, "^package: .*split='([^']+)'");
+            if (part.package.isEmpty() || part.version.isEmpty() || text.contains("split='")) {
+                QString tree;
+                if (!capture(aapt, {"dump", "xmltree", part.path, "AndroidManifest.xml"}, tree, error)) return false;
+                const auto root = tree.section("\n    E:", 0, 0);
+                part.package = field(root, " A: package=\"([^\"]+)\"");
+                part.split = field(root, " A: split=\"([^\"]+)\"");
+                const auto version = field(root, " A: android:versionCode.*=\\(type 0x\\w+\\)0x([0-9a-fA-F]+)");
+                if (!version.isEmpty()) part.version = QString::number(version.toULongLong(nullptr, 16));
+            }
+            if (!validId(part.package)) return fail(error, "Cannot identify the package in " + part.name);
+            auto matches = QRegularExpression("^uses-permission[^:]*: name='([^']+)'", QRegularExpression::MultilineOption).globalMatch(text);
+            while (matches.hasNext()) permissions << matches.next().captured(1);
+            const auto icon = field(text, "^application: .*icon='([^']+)'");
+            for (const auto &entry : zip.fileInfoList()) {
+                if (entry.filePath == icon && entry.isFile && entry.size <= 4*1024*1024) part.icon = zip.fileData(icon);
+            }
+
+            details = {{"name", field(text, "^application-label:'(.*)'$")},
+                {"versionName", field(text, "^package: .*versionName='([^']*)'")},
+                {"minSdk", field(text, "^sdkVersion:'([^']+)'")}, {"targetSdk", field(text, "^targetSdkVersion:'([^']+)'")},
+                {"launcher", field(text, "^launchable-activity: name='([^']+)'")},
+                {"permissions", QJsonArray::fromStringList(permissions)}};
+        }
     }
     QString signatureError;
     if (verify) {
         const auto jar = sdkTool("lib/apksigner.jar");
         QString result;
+        bool verified = false;
         if (jar.isEmpty() || ProcessUtils::javaExe().isEmpty()) {
             signatureError = "Java or SDK apksigner unavailable";
-        } else if (capture(ProcessUtils::javaExe(), {"-jar", jar, "verify", "--print-certs", part.path}, result, signatureError)) {
+        } else {
+            const QStringList args{"-jar", jar, "verify", "--verbose", "--print-certs"};
+            verified = capture(ProcessUtils::javaExe(), args + QStringList{"--print-certs-pem", part.path}, result, signatureError);
+            if (!verified && signatureError.contains("print-certs-pem")) {
+                signatureError.clear();
+                verified = capture(ProcessUtils::javaExe(), args + QStringList{part.path}, result, signatureError);
+            }
+        }
+        if (verified) {
             part.certificate = field(result, "^Signer #1 certificate SHA-256 digest: (\\w+)");
             part.signer = field(result, "^Signer #1 certificate DN: (.+)$");
+            QJsonArray checks;
+            for (const auto &line : result.split('\n')) {
+                if (line.startsWith("Verified using ") || line.startsWith("Verified for ")
+                    || line.startsWith("Signer #") || line.startsWith("Number of signers:"))
+                    checks.append(line);
+            }
+            int index = 0;
+            for (const auto &cert : QSslCertificate::fromData(result.toUtf8())) {
+                const auto prefix = QString("Certificate #%1 ").arg(++index);
+                checks.append(prefix + "issuer: " + cert.issuerDisplayName());
+                checks.append(prefix + "serial: " + QString::fromLatin1(cert.serialNumber()));
+                checks.append(prefix + "valid from: " + cert.effectiveDate().toUTC().toString(Qt::ISODate));
+                checks.append(prefix + "valid until: " + cert.expiryDate().toUTC().toString(Qt::ISODate));
+            }
+            details.insert("signing", checks);
         }
     }
-    part.details = {{"package", part.package}, {"name", field(text, "^application-label:'(.*)'$")},
-        {"versionCode", part.version}, {"versionName", field(text, "^package: .*versionName='([^']*)'")},
-        {"minSdk", field(text, "^sdkVersion:'([^']+)'")}, {"targetSdk", field(text, "^targetSdkVersion:'([^']+)'")},
-        {"launcher", field(text, "^launchable-activity: name='([^']+)'")},
-        {"permissions", QJsonArray::fromStringList(permissions)}, {"architectures", QJsonArray::fromStringList(abis)},
-        {"split", part.split}, {"kind", kind(part.split)}, {"bytes", QFileInfo(part.path).size()},
-        {"contents", breakdown}, {"dex", QJsonArray::fromStringList(dex)}, {"signer", part.signer},
-        {"sha256", part.certificate}, {"verificationError", signatureError}};
+    details.insert("package", part.package);
+    details.insert("versionCode", part.version);
+    details.insert("architectures", QJsonArray::fromStringList(abis));
+    details.insert("split", part.split);
+    details.insert("kind", kind(part.split));
+    details.insert("bytes", QFileInfo(part.path).size());
+    details.insert("contents", breakdown);
+    details.insert("dex", QJsonArray::fromStringList(dex));
+    details.insert("signer", part.signer);
+    details.insert("sha256", part.certificate);
+    details.insert("verificationError", signatureError);
+    part.details = details;
     error.clear();
     return !cancelled();
 }
@@ -355,7 +398,7 @@ Part appDetails(const QString &serial, const Installed &app, QString &error)
     const auto apk = temp.filePath("base.apk");
     if (temp.isValid() && paths.contains(app.path) && !app.path.contains('\'')
         && capture(adb, {"-s", serial, "shell", "stat", "-c", "%s", "'" + app.path + "'"}, size, error)
-        && size.toLongLong() > 0 && size.toLongLong() <= 96 * 1024 * 1024 && canReadLabels()) {
+        && size.toLongLong() > 0 && size.toLongLong() <= 96 * 1024 * 1024) {
         QString ignored;
         if (capture(adb, {"-s", serial, "pull", app.path, apk}, ignored, error)) inspect(apk, result, error, false);
     }

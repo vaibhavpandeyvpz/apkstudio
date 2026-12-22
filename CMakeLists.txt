@@ -81,6 +81,9 @@ set(SOURCES
     sources/devicemanager.cpp
     sources/devicefiles.cpp
     sources/packages.cpp
+    sources/apkresources.cpp
+    sources/apkdex.cpp
+    sources/analysisviews.cpp
     sources/packagemerge.cpp
     sources/packagecli.cpp
     sources/packageviews.cpp
@@ -137,6 +140,8 @@ set(HEADERS
     sources/devicelistworker.h
     sources/devicemanager.h
     sources/packages.h
+    sources/apkanalysis.h
+    sources/apkbinary.h
     sources/deviceexplorer.h
     sources/deviceselectiondialog.h
     sources/findinfilesdialog.h

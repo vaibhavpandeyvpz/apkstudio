@@ -160,7 +160,7 @@ Open **View → Device manager** (Alt+6), the Android icon in the sidebar, or **
 Select a serial to see the model and Android version when available. Right-click to copy the serial. **Use for builds** remembers the selection for deployment. Unavailable actions are disabled until the device is ready.
 
 - **Installed apps** opens a window for the selected serial and active Android user. Filter by **All apps**, **User installed** or **System apps**. Sort by package, state, version or install date. Select an app for its name, icon, update time, APK count and base size. Right-click to copy the package name or base APK path. Refresh after changing Android users.
-- Selecting an app loads its name and icon in the background. APK Studio temporarily pulls the selected base APK (up to 96 MiB) and keeps the preview in memory until you refresh or close the window. Large apps, inaccessible packages and unsupported icon formats may show a generic icon. Names and icons require Android SDK Build Tools.
+- Selecting an app loads its name and icon in the background. APK Studio temporarily pulls the selected base APK (up to 96 MiB) and keeps the preview in memory until you refresh or close the window. Large apps, inaccessible packages and unsupported icon formats may show a generic icon. APK Studio reads names and raster icons directly from compiled resources when available.
 - **Pull APKs** saves the base and installed splits in a new folder. **Inspect** opens the package inspector without modifying the device. Launch an app directly or confirm force stop, disable, enable or uninstall. Uninstall removes the user-installed app and its data for the active Android user. Android may restrict these operations. System apps cannot be uninstalled here.
 - **Browse files** opens a separate file explorer for the selected device. Expand folders in place, double-click a folder to enter it or press Ctrl+L to enter a path. Use Alt+Up for the parent folder and F5 to refresh. The toolbar and context menu offer transfers, path copying, folder creation, renaming and confirmed deletion of files, links or empty folders. The explorer uses the device shell's existing permissions and updates when you select another device.
 - **Install APK** lets you choose a local package and install it on the selected device.
@@ -173,9 +173,22 @@ Transfers, installs and reboot requests use the background task controls in Cons
 
 ### Package inspector and DEX files
 
-Use **File → Inspect APK or splits** to select APKs or an `.apks`, `.apkm` or `.xapk` archive. You can also inspect a package from the Open APK dialog before decoding it. Set `ANDROID_HOME` to an Android SDK with Build Tools for metadata and signature checks. APK Studio also looks beside SDK Platform Tools. Certificate verification requires Java.
+Use **File → Inspect APK or splits** to select APKs or an `.apks`, `.apkm` or `.xapk` archive. You can also inspect a package from the Open APK dialog before decoding it. APK Studio reads the binary manifest, resources and DEX files directly. Set `ANDROID_HOME` to an Android SDK with Build Tools for signature checks and as a fallback for metadata. APK Studio also looks beside SDK Platform Tools.
 
-The inspector shows the selected APK’s version, launcher, SDK levels, permissions, architectures, DEX files, sizes and signing certificate when available. Check the base and the splits appropriate for your device to install them together, or export selected APKs. Archive extraction copies APKs only. It skips expansion files and does not automatically choose variants.
+Select an APK to inspect it without creating a project. The inspector caches decoded resources, DEX indexes and Java previews in memory. Reopening a file after its size or modification time changes loads a fresh copy.
+
+| Tab | What you can do |
+| --- | --- |
+| Overview | Check the package, version, launcher, SDK levels, permissions, architectures and size breakdown. |
+| XML | Select the compiled manifest or another XML file. Type a query and press Enter to move between matches. |
+| Resources | Filter the resource table by ID, type, name, configuration or value. Double-click an XML path to open it. |
+| DEX | Choose a DEX file, filter classes and select a field or method. Browse instructions by offset or open the Java preview for a method. |
+| Strings | Filter the selected DEX string pool. Double-click a direct `const-string` use to jump to that instruction. A string can also appear in metadata without a direct use. |
+| Signing | Review signature schemes, signer details, key information and certificate fingerprints. Verification needs Java and the SDK verifier. |
+
+In **DEX → Java**, APK Studio runs the configured JADX tool on the selected class and displays the method matching the selected signature. The result is a read-only approximation. Some synthetic or renamed methods have no matching preview.
+
+Check the base and the splits appropriate for your device to install them together, or export selected APKs. Archive extraction copies APKs only. It skips expansion files and does not automatically choose variants.
 
 **Merge and sign** rebuilds compatible configuration splits with Apktool and the configured signer. It checks the package, version and certificate before merging. Feature modules and conflicting resources are unsupported. The output uses your signing key and may not install over the original app. Keep the original APK set.
 

@@ -17,7 +17,6 @@ struct Installed {
 };
 
 bool validId(const QString &name);
-bool canReadLabels();
 QString kind(const QString &split);
 QString validate(const QList<Part> &parts, bool verify);
 bool inspect(const QString &path, Part &part, QString &error, bool verify = true);
