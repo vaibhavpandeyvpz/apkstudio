@@ -8,7 +8,7 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPointer>
-#include <QRadioButton>
+
 
 class FindReplaceDialog : public QDialog
 {
@@ -16,6 +16,7 @@ class FindReplaceDialog : public QDialog
 public:
     explicit FindReplaceDialog(const bool replace = false, QWidget *parent = nullptr);
     bool isReplaceMode() const { return m_EditReplacement != nullptr; }
+    void focusQuery();
     void setTextEdit(QPlainTextEdit *edit);
 private:
     QDialogButtonBox *m_Buttons;
@@ -25,10 +26,8 @@ private:
     QPointer<QPlainTextEdit> m_Edit;
     QLineEdit *m_EditFind;
     QLineEdit *m_EditReplacement = nullptr;
-    QRadioButton *m_RadioDown;
+    bool m_Backwards = false;
     QLabel *m_LabelMessage;
-    QWidget *buildButtonBox(const bool replace);
-    QLayout *buildForm(const bool replace);
     bool searchPattern(QRegularExpression &pattern);
 private slots:
     void handleFind();

@@ -1,4 +1,6 @@
 #include <QDir>
+#include <QLabel>
+#include "studio.h"
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -29,9 +31,22 @@ QWidget *ApkDecompileDialog::buildButtonBox()
     m_ButtonBox = new QDialogButtonBox(this);
     auto decompile = m_ButtonBox->addButton(tr("Decompile"), QDialogButtonBox::AcceptRole);
     decompile->setDefault(true);
-    connect(m_EditFolder, &QLineEdit::textChanged, this, [decompile](const QString &text) {
-        decompile->setEnabled(!text.trimmed().isEmpty());
-    });
+    auto note = new QLabel(this);
+    note->setWordWrap(true);
+    note->setStyleSheet("color:" + Studio::error().name());
+    layout()->addWidget(note);
+    const auto validate = [this, note, decompile] {
+        const auto path = folder().trimmed();
+        const auto file = QFileInfo(path);
+        const bool invalid = path.isEmpty() || file.isFile() || file.isSymLink() || file.isJunction();
+        decompile->setEnabled(!invalid);
+        note->setText(invalid ? tr("Choose a valid output folder.") :
+            file.exists() ? tr("This folder already exists. Choose a new folder to avoid a conflict.") : QString());
+        note->setVisible(!note->text().isEmpty());
+        m_EditFolder->setAccessibleDescription(note->text());
+    };
+    connect(m_EditFolder, &QLineEdit::textChanged, this, validate);
+    validate();
     m_ButtonBox->addButton(QDialogButtonBox::Cancel);
     connect(m_ButtonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(m_ButtonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);

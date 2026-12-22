@@ -15,6 +15,8 @@ public:
     explicit AppearanceSettingsWidget(QWidget *parent = nullptr);
 private:
     QCheckBox *m_CheckShowWhitespaces;
+    QComboBox *m_Density;
+    QCheckBox *m_ReduceMotion;
     QComboBox *m_ComboEditorFont;
     QRadioButton *m_RadioThemeDark;
     QSpinBox *m_SpinEditorFontSize;

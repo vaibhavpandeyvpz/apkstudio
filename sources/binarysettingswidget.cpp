@@ -1,4 +1,5 @@
 #include <QDir>
+#include <QLabel>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -32,6 +33,16 @@ QLayout *BinarySettingsWidget::buildForm()
         connect(download, &QAction::triggered, this, [link] { QDesktopServices::openUrl(QUrl(link)); });
         row->addWidget(Studio::button(download, this));
         layout->addRow(name, row);
+        auto warning = new QLabel(tr("File not found. Choose a file or clear the path."), this);
+        warning->setStyleSheet("color:" + Studio::error().name());
+        warning->hide();
+        layout->addRow(QString(), warning);
+        connect(field, &QLineEdit::textChanged, this, [field, warning](const QString &value) {
+            const bool invalid = !value.trimmed().isEmpty() && !QFileInfo(value).isFile()
+                && (value.contains('/') || value.contains('\\') || ProcessUtils::findInPath(value).isEmpty());
+            warning->setVisible(invalid);
+            field->setAccessibleDescription(invalid ? warning->text() : QString());
+        });
     };
     tool(tr("Java"), m_EditJavaExe, &BinarySettingsWidget::handleBrowseJava,
          "https://www.oracle.com/technetwork/java/javase/downloads/index.html");

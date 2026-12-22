@@ -2,6 +2,7 @@
 #define DEVICELISTWORKER_H
 
 #include <QList>
+#include <QFuture>
 #include <QObject>
 #include <QString>
 
@@ -17,16 +18,14 @@ class DeviceListWorker : public QObject
 {
     Q_OBJECT
 public:
-    explicit DeviceListWorker(QObject *parent = nullptr);
-    void listDevices();
-signals:
-    void finished();
-    void devicesListed(const QList<DeviceInfo> &devices);
-    void error(const QString &message);
-    void started();
+    struct Result {
+        QList<DeviceInfo> devices;
+        QString error;
+    };
+    static QFuture<Result> query(bool details);
 private:
-    DeviceInfo parseDeviceLine(const QString &line);
-    QString getDeviceProperty(const QString &serial, const QString &property);
+    static DeviceInfo parseDeviceLine(const QString &line);
+    static QString getDeviceProperty(const QString &serial, const QString &property);
 };
 
 #endif // DEVICELISTWORKER_H

@@ -56,12 +56,20 @@ Please head over to [Releases](https://github.com/vaibhavpandeyvpz/apkstudio/rel
 
 ### Workspace
 
-Drop an APK, a folder or a file into the window. The welcome screen lists up to six recent projects. Use the left toolbar or **View** to toggle panels. Drag editor tabs to reorder them. An asterisk marks unsaved changes.
+Drop an APK, a folder or a file into the window. The welcome screen lists up to six recent projects. Use the left toolbar or **View** to toggle panels. Single-click a project file to preview it. Double-click or start editing to keep it open. A dot marks unsaved changes. Right-click a tab to pin it, split the view or close other unpinned tabs. Middle-click a tab to close it.
+
+Drag a tab to reorder it or drop it near an editor edge to split the view. Click the file path below the editor to browse parent folders, sibling files and symbols. When you reopen APK Studio, it restores your projects, expanded folders, pinned tabs, cursor and scroll positions, folds and split layout.
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+P | Open a file by name or path, including files hidden by the project filter |
+| Ctrl+P | Open files or reveal folders by name or path, including items hidden by the project filter |
 | Ctrl+Shift+P | Search available commands |
+| Ctrl+Shift+T | Reopen the last closed tab |
+| Alt+Left / Alt+Right | Navigate back or forward |
+| Ctrl+Shift+F11 | Toggle focus mode |
+| Ctrl+F / Ctrl+H | Find or replace in the active editor |
+| Alt+Shift+Right / Alt+Shift+Left | Expand or shrink the selection |
+| Ctrl+Mouse wheel / Ctrl+0 | Zoom the editor or restore the configured font size |
 | Ctrl+Shift+F | Find text across the selected project |
 | Ctrl+Shift+H | Preview and replace checked matches across files |
 | Ctrl+N / Ctrl+Alt+R | Create a file or reload the active file from disk |
@@ -76,9 +84,9 @@ Drop an APK, a folder or a file into the window. The welcome screen lists up to 
 | Alt+4 / Alt+5 / Alt+F12 | Toggle Console, Problems or Terminal |
 | Ctrl+, | Open Settings |
 
-On macOS use Command in place of Ctrl. In Quick open, type `>` to switch to commands. Use the arrow keys and Enter to choose a result, or Esc to cancel.
+On macOS use Command in place of Ctrl. Quick open supports fuzzy file names and prioritizes recent files. Start with `@` for symbols in this file, `#` for project Smali symbols, `:` followed by a line number to jump to that line, or `>` for commands. Use the arrow keys and Enter to choose a result, or Esc to cancel.
 
-Use **Settings → Appearance** to change the theme, font or whitespace display while files are open. Select **Tools** in the status bar to check versions or configure paths.
+Use **Settings → Appearance** to change the theme, font, density or whitespace display while files are open. Enable **Reduce motion** to disable animated scrolling and transitions. Select **Tools** in the status bar to check versions or configure paths.
 
 ### Editing and navigation
 
@@ -91,7 +99,7 @@ Use **Settings → Appearance** to change the theme, font or whitespace display 
 
 Right-click in **Project** to create a file, rename it or move it to the trash. Unmodified tabs reload after an external change. If you have local edits, APK Studio preserves them and asks before overwriting a different disk version.
 
-In **Replace in files**, select a match to preview its line and uncheck files or individual matches to exclude them. Replacement text is literal even with a regular expression search. **Replace checked** saves closed files after confirmation. Open tabs keep the replacements as unsaved edits with one undo step per file.
+The **Find in files** panel groups matches by file as you type. Use the arrow keys to preview a match in the editor and Enter to open it. In **Replace in files**, select a match to preview its line and uncheck files or individual matches to exclude them. Replacement text is literal even with a regular expression search. **Replace checked** saves closed files after confirmation. Open tabs keep the replacements as unsaved edits with one undo step per file.
 
 **Terminal** runs a persistent, line-oriented shell. Use Up and Down for command history. Ctrl+C in the input with no selection stops the shell. **Restart** starts a session in the selected project folder. Full-screen terminal programs require an external terminal.
 
@@ -107,13 +115,14 @@ Open a `.smali` file and use **Navigate** or right-click in the editor. Completi
 | --- | --- | --- |
 | Complete Smali | Ctrl+Space | Suggest local instructions and labels, project classes and inherited members. |
 | Toggle line comment | Ctrl+/ | Add or remove `#` on the current line or selected lines. |
-| Type hierarchy | Ctrl+Shift+T | Browse parents, interfaces, subclasses and implementers. |
+| Type hierarchy | Ctrl+Alt+T | Browse parents, interfaces, subclasses and implementers. |
 | Smali diagnostics | Ctrl+Shift+M | Filter issues and jump to the affected line. |
 | Call hierarchy | Ctrl+Alt+H | Explore callers and callees and open the exact invocation. |
 | Go to symbol | Ctrl+Shift+O | Filter the current file's class, fields and methods. |
 | Go to definition | F12 | Jump to a class or member declaration in the open project. |
 | Find references | Shift+F12 | List uses of a class or member in the open project. |
-| Go back | Alt+Left | Return to the previous search or navigation position in an open tab. |
+| Peek definition | Ctrl+F12 | Inspect a definition without leaving the current editor. |
+| Quick fix | Alt+Enter | Insert a missing `.end method`, remove a stray one or remove invalid register declarations in abstract or native methods. |
 
 For `Lpkg/Example;->run(I)V`, place the cursor on `Example` to look up the class or on `run` to look up that exact overload. Searches include unsaved edits and skip comments and quoted strings. Member lookup walks superclasses and interfaces in the project. Inherited references count toward the declaring member. Overrides and overloads keep separate counts. External library definitions are available only when their Smali sources are present.
 
@@ -131,13 +140,17 @@ For the call hierarchy, place the cursor on a method name or inside its body. Ex
 
 ### Building and managing frameworks
 
-Choose **Project → Build** to start from the default options or a clean rebuild. You can force recompilation, enable debugging, skip bitmap optimization and supply extra arguments. Double-quote values containing spaces. **Save as...** creates or replaces a named preset in local settings. The last preset used for a build is remembered per project. One-time edits leave saved presets unchanged.
+Select a project and device in the toolbar. Click **Build** to review build options. Use its dropdown for a clean rebuild, signed build, deployment or build settings. APK Studio prompts you to save modified project files before building.
+
+Choose **Project → Build APK** to start from the default options or a clean rebuild. You can force recompilation, enable debugging, skip bitmap optimization and supply extra arguments. Double-quote values containing spaces. **Save as...** creates or replaces a named preset in local settings. The last preset and options used for a build are remembered per project. One-time edits leave saved presets unchanged.
 
 **Output APK** previews the destination. By default the filename comes from `apkFileName` in `apktool.yml` under `dist`, with the project name as a fallback. Use `-o "out/My build.apk"` or `--output` to choose a different path. Relative paths start at the project root. A successful build replaces the chosen file and selects it in the project tree when available. A failed build leaves the previous APK intact.
 
 Use **Project → Build, sign and install...** (Ctrl+Shift+B) to choose build options and a device. Save any pending project edits when prompted. APK Studio signs the new build using your configured key or the default debug key, saves a new signed APK in `dist` and installs it on the selected device. Existing outputs are preserved. This command manages the output path, so omit `-o` and `--output` from extra arguments.
 
-Choose **Cancel** in the progress dialog to stop a running tool and skip subsequent steps. Files already written may remain on disk.
+Follow the active task in **Console**. You can continue editing while it runs. Saves to the project are paused until the task finishes. Choose **Cancel** to stop the tool and skip subsequent steps. Files already written may remain on disk.
+
+Open a reported source location from Console to inspect an error. When a build succeeds, use **Reveal in folder**, **Copy path** or **Sign**. Signed results offer **Install**. The information icon on the status bar opens the notification history.
 
 **Project → Framework cache...** lists the default cache shared by projects. Refresh the list after changing the scope, then review the selection before confirming removal. Apktool 3 supports untagged, tagged and all frameworks. Apktool 2 clears the entire cache. Reinstall custom frameworks as needed through **Project → Install framework**.
 

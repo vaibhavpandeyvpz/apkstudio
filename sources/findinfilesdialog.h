@@ -1,57 +1,57 @@
-#ifndef FINDINFILESDIALOG_H
-#define FINDINFILESDIALOG_H
-
-#include <QCheckBox>
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QLabel>
-#include <QLineEdit>
-#include <QListWidget>
-#include <QMainWindow>
-#include <QProgressBar>
-#include <QSplitter>
-#include <QTextEdit>
-#include <QTreeWidget>
+#pragma once
+#include <QFutureWatcher>
+#include <QTimer>
+#include <QPointer>
+#include <QWidget>
 #include "searchmatch.h"
 
 class MainWindow;
+class SearchResults;
+class QCheckBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QTreeView;
+class QTextEdit;
 
-class FindInFilesDialog : public QDialog
+struct FileMatches {
+    QString path;
+    QByteArray snapshot;
+    QList<SearchMatch> hits;
+};
+
+class FindInFilesDialog : public QWidget
 {
     Q_OBJECT
 public:
-    explicit FindInFilesDialog(MainWindow *parent = nullptr);
+    explicit FindInFilesDialog(MainWindow *parent);
+    ~FindInFilesDialog() override;
     void showReplacement();
     void setSearchRoot(const QString &rootPath);
+    void focusQuery();
+    void cancelSearch();
+private slots:
+    void handleSearch();
 private:
     MainWindow *m_MainWindow;
     QLineEdit *m_EditSearch;
     QLineEdit *m_Replacement;
-    QPushButton *m_Apply;
     QCheckBox *m_ReplaceMode;
-    QHash<QString, QByteArray> m_Snapshots;
-    void applyReplacements();
-    QString readText(const QString &path, bool *bom = nullptr) const;
+    QPushButton *m_Apply;
     QCheckBox *m_CheckCase;
     QCheckBox *m_CheckWhole;
     QCheckBox *m_CheckRegexp;
-    QListWidget *m_ResultsList;
-    QTextEdit *m_PreviewText;
     QLabel *m_LabelStatus;
-    QProgressBar *m_ProgressBar;
-    QSplitter *m_Splitter;
+    QTreeView *m_ResultsList;
+    QTextEdit *m_PreviewText;
+    SearchResults *m_Model;
+    QTimer m_Delay;
+    QPointer<class SourceCodeEdit> m_Highlighted;
+    QFutureWatcher<FileMatches> m_Job;
+    QHash<QString, QByteArray> m_Snapshots;
     QString m_SearchRoot;
-    QList<SearchMatch> m_Matches;
-    
-    void buildUI();
-    void performSearch();
-    void updateResults();
-    void onResultClicked(QListWidgetItem *item);
-    void scanDirectory(const QString &dirPath, const QRegularExpression &pattern);
-private slots:
-    void handleSearch();
-    void handleResultSelectionChanged();
+    void reset();
+    void preview();
+    void applyReplacements();
+    QString readText(const QString &path, bool *bom = nullptr) const;
 };
-
-#endif // FINDINFILESDIALOG_H
-

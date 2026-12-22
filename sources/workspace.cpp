@@ -1,6 +1,9 @@
 #include "mainwindow.h"
+#include "findinfilesdialog.h"
+#include "sourcecodeedit.h"
 #include "studio.h"
 #include <QApplication>
+#include <algorithm>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QHeaderView>
@@ -74,17 +77,16 @@ void MainWindow::buildToolBars(QMenu *view)
     add(top, m_ActionUndo);
     add(top, m_ActionRedo);
     add(top, m_ActionBack);
+    add(top, m_ActionForward);
     spacer(top);
     m_ActionQuickOpen->setIconText(tr("Files and commands    %1").arg(shortcut(m_ActionQuickOpen)));
     add(top, m_ActionQuickOpen, true)->setObjectName("QuickAccess");
     spacer(top);
-    m_ActionBuild->setToolTip(tr("Build the selected Apktool project"));
+    m_ActionBuild->setToolTip(tr("Build the selected project (%1)").arg(shortcut(m_ActionBuild)));
     m_ActionSign->setIconText(tr("Sign"));
     m_ActionSign->setToolTip(tr("Select an APK in the project tree to sign or export"));
     m_ActionInstall->setToolTip(tr("Select an APK in the project tree to install"));
-    add(top, m_ActionBuild, true);
-    add(top, m_ActionSign, true);
-    add(top, m_ActionInstall, true);
+    setupBuildTools(top);
 
     auto rail = new QToolBar(tr("Tool windows"), this);
     rail->setObjectName("ToolWindows");
@@ -94,7 +96,29 @@ void MainWindow::buildToolBars(QMenu *view)
     addToolBar(Qt::LeftToolBarArea, rail);
     add(rail, m_DockProject->toggleViewAction());
     add(rail, m_DockFiles->toggleViewAction());
-    add(rail, m_ActionFindInFiles);
+    auto search = new QAction(m_ActionFindInFiles->icon(), tr("Find in files"), rail);
+    search->setToolTip(m_ActionFindInFiles->text() + "  (" + shortcut(m_ActionFindInFiles) + ")");
+    search->setCheckable(true);
+    search->setEnabled(m_ActionFindInFiles->isEnabled());
+    connect(m_ActionFindInFiles, &QAction::changed, search, [this, search] {
+        search->setEnabled(m_ActionFindInFiles->isEnabled());
+    });
+    connect(search, &QAction::triggered, this, [this](bool checked) {
+        if (checked) handleActionFindInFiles();
+        else {
+            m_DockSearch->hide();
+            if (auto edit = activeEditor()) edit->setFocus();
+        }
+    });
+    connect(m_DockSearch, &QDockWidget::visibilityChanged, search, &QAction::setChecked);
+    add(rail, search);
+    connect(m_DockProject, &QDockWidget::visibilityChanged, this, [this](bool shown) {
+        if (shown && !m_DockProject->isFloating() && !m_DockSearch->isFloating()) m_DockSearch->hide();
+    });
+    m_DockSearch->hide();
+    connect(m_DockSearch, &QDockWidget::visibilityChanged, this, [this](bool shown) {
+        if (shown) m_FindInFilesDialog->setSearchRoot(activeProjectFolder());
+    });
     add(rail, m_DockOutline->toggleViewAction());
     spacer(rail);
     add(rail, m_DockProblems->toggleViewAction());
@@ -121,7 +145,10 @@ void MainWindow::buildToolBars(QMenu *view)
     auto check = new QAction(Studio::icon("refresh"), tr("Refresh problems"), this);
     connect(check, &QAction::triggered, this, &MainWindow::refreshProblems);
     dockHeader(m_DockProblems, {check});
+    dockHeader(m_DockSearch, {});
     dockHeader(m_DockOutline, {});
+    focusPanel(m_DockOutline, m_OutlineFilter);
+    focusPanel(m_DockProblems, m_Problems);
     dockHeader(m_DockTerminal, {});
     dockHeader(m_DockFiles, {m_ActionSaveAll, m_ActionCloseAll});
     auto clear = new QAction(Studio::icon("delete_sweep"), tr("Clear console"), this);
@@ -155,6 +182,11 @@ QWidget *MainWindow::buildCentralWidget()
         handleTabChanged(index);
     });
     connect(m_TabEditors, &QTabWidget::tabCloseRequested, this, &MainWindow::handleTabCloseRequested);
+    m_InlineArea = new QWidget(area);
+    auto inlineLayout = new QVBoxLayout(m_InlineArea);
+    inlineLayout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(m_InlineArea);
+    m_InlineArea->hide();
     m_Splitter = new QSplitter(Qt::Horizontal, area);
     m_Splitter->setChildrenCollapsible(false);
     m_Splitter->addWidget(m_TabEditors);
@@ -163,11 +195,20 @@ QWidget *MainWindow::buildCentralWidget()
     trail->setObjectName("Breadcrumb");
     auto row = new QHBoxLayout(trail);
     row->setContentsMargins(8, 2, 8, 2);
+    row->setSpacing(2);
     row->addWidget(Studio::button(m_ActionReveal, trail));
-    m_Breadcrumb = new QLabel(trail);
-    m_Breadcrumb->setTextFormat(Qt::PlainText);
-    m_Breadcrumb->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    row->addWidget(m_Breadcrumb, 1);
+    m_PathSegments = new QHBoxLayout;
+    m_PathSegments->setSpacing(0);
+    row->addLayout(m_PathSegments);
+    m_Breadcrumb = new QToolButton(trail);
+    m_Breadcrumb->setStyleSheet("text-align:left");
+    m_Breadcrumb->setPopupMode(QToolButton::InstantPopup);
+    setupTabs();
+    m_Breadcrumb->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    m_Breadcrumb->setMinimumWidth(0);
+    m_Breadcrumb->setAccessibleName(tr("File location, siblings and symbols"));
+    row->addWidget(m_Breadcrumb);
+    row->addStretch();
     layout->addWidget(trail);
     m_CentralStack->addWidget(area);
     return m_CentralStack;
@@ -300,8 +341,9 @@ void MainWindow::dropEvent(QDropEvent *event)
 
 void MainWindow::revealFile()
 {
-    const auto path = m_TabEditors->tabToolTip(m_TabEditors->currentIndex());
+    const auto path = activeEditor() ? activeEditor()->filePath() : m_TabEditors->tabToolTip(m_TabEditors->currentIndex());
     m_SearchProjects->clear();
+    treeItem(path);
     for (QTreeWidgetItemIterator it(m_ProjectsTree); *it; ++it) {
         if ((*it)->data(0, Qt::UserRole + 2).toString() == path) {
             m_DockProject->show();
@@ -314,7 +356,7 @@ void MainWindow::revealFile()
     }
 }
 
-void MainWindow::quickOpen(bool commands)
+void MainWindow::quickOpen(bool commands, const QString &initial)
 {
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Files and commands"));
@@ -322,11 +364,12 @@ void MainWindow::quickOpen(bool commands)
     auto layout = new QVBoxLayout(&dialog);
     auto query = new QLineEdit(&dialog);
     query->setAccessibleName(tr("Search files and commands"));
-    query->setPlaceholderText(tr("Search by name or path, or enter > for commands"));
+    query->setPlaceholderText(tr("Search files    @ symbols    # project symbols    : line    > commands"));
     query->addAction(Studio::icon("search"), QLineEdit::LeadingPosition);
     layout->addWidget(query);
     auto results = new QTreeWidget(&dialog);
     results->setAccessibleName(tr("Search results"));
+    results->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     results->setRootIsDecorated(false);
     results->setColumnCount(2);
     results->setColumnWidth(0, 300);
@@ -337,80 +380,128 @@ void MainWindow::quickOpen(bool commands)
     hint->setProperty("secondary", true);
     layout->addWidget(hint);
 
-    // Reuse the tree's paths and icons, including files hidden by the project filter.
     struct Entry {
-        QString name, detail, path;
+        QString name, detail;
+        QVariant target;
         QIcon icon;
-        QAction *action;
     };
-    QList<Entry> files, actions;
-    // Opening the command palette should not walk a large project.
-    bool indexed = false;
-    const auto collectFiles = [&] {
-        indexed = true;
-        QSet<QString> seen;
-        for (int i = 0; i < m_TabEditors->count(); ++i) {
-            const auto path = m_TabEditors->tabToolTip(i);
-            files.append({QFileInfo(path).fileName(), tr("Open") + "    " + path, path, m_TabEditors->tabIcon(i), nullptr});
-            seen.insert(path);
-        }
-        for (int i = 0; i < m_ProjectsTree->topLevelItemCount(); ++i) {
-            auto root = m_ProjectsTree->topLevelItem(i);
-            const int offset = root->data(0, Qt::UserRole + 2).toString().lastIndexOf('/') + 1;
-            for (QTreeWidgetItemIterator it(root); *it && (*it == root || (*it)->parent()); ++it) {
-                if ((*it)->data(0, Qt::UserRole + 1).toInt() != File) {
-                    continue;
-                }
-                const auto path = (*it)->data(0, Qt::UserRole + 2).toString();
-                if (!seen.contains(path)) {
-                    files.append({(*it)->text(0), path.mid(offset), path, (*it)->icon(0), nullptr});
-                    seen.insert(path);
-                }
-            }
-        }
-    };
-    for (auto menu : menuBar()->findChildren<QMenu *>()) {
+    QList<Entry> actions;
+    QFutureWatcher<Smali::Overview> lookup;
+    Smali::Overview symbols;
+    const auto folder = activeProjectFolder();
+    bool started = false;
+    auto menus = menuBar()->findChildren<QMenu *>();
+    if (m_ActionBuild->isEnabled()) menus << m_BuildOptions;
+    QSet<QAction *> listed;
+    for (auto menu : std::as_const(menus)) {
         for (auto action : menu->actions()) {
             if (action->isSeparator() || action->menu() || !action->isEnabled() || !action->isVisible()
                     || action == m_ActionQuickOpen || action == m_ActionCommands) {
                 continue;
             }
+            if (listed.contains(action)) continue;
+            listed.insert(action);
             actions.append({action->text().remove('&'), menu->title().remove('&') + "    " + shortcut(action),
-                            {}, action->icon(), action});
+                            QVariant::fromValue(action), action->icon()});
         }
     }
     const auto search = [&] {
         results->clear();
         QString text = query->text().trimmed();
-        if (!text.startsWith('>') && !indexed) {
-            collectFiles();
-        }
-        const bool command = text.startsWith('>') || files.isEmpty();
-        if (text.startsWith('>')) {
-            text = text.mid(1).trimmed();
-        }
+        const auto mode = !text.isEmpty() && QString("@#:>").contains(text.front()) ? text.front() : QChar();
+        if (!mode.isNull()) text = text.mid(1).trimmed();
         text.replace('\\', '/');
-        const auto &entries = command ? actions : files;
-        for (int pass = 0; pass < 2; ++pass) {
-            for (const auto &entry : entries) {
-                if (results->topLevelItemCount() >= 80) {
-                    break;
+        struct Hit { int score; Entry entry; };
+        QList<Hit> hits;
+        auto add = [&](const Entry &entry, int bonus = 0) {
+            int score = 0;
+            if (entry.name.compare(text, Qt::CaseInsensitive) == 0) score = 1000;
+            else if (entry.name.startsWith(text, Qt::CaseInsensitive)) score = 700;
+            else if (entry.name.contains(text, Qt::CaseInsensitive)) score = 500;
+            else if (entry.detail.contains(text, Qt::CaseInsensitive)) score = 300;
+            else {
+                int pos = 0;
+                for (const auto ch : text) {
+                    pos = entry.name.indexOf(ch, pos, Qt::CaseInsensitive);
+                    if (pos < 0) return;
+                    ++pos;
                 }
-                const bool name = entry.name.contains(text, Qt::CaseInsensitive);
-                if (pass == 0 ? !name : (name || !entry.detail.contains(text, Qt::CaseInsensitive))) {
-                    continue;
-                }
-                auto item = new QTreeWidgetItem(results, {entry.name, entry.detail});
-                item->setIcon(0, entry.icon);
-                item->setForeground(1, Studio::muted());
-                item->setToolTip(1, entry.detail);
-                item->setData(0, Qt::UserRole, entry.action ? QVariant::fromValue(entry.action) : QVariant(entry.path));
+                score = 200 - pos;
             }
+            hits.append({score + bonus, entry});
+        };
+        auto edit = activeEditor();
+        bool pending = false;
+        if (mode == '>' || (mode.isNull() && !m_TabEditors->count() && !m_ProjectsTree->topLevelItemCount())) {
+            for (const auto &entry : std::as_const(actions)) add(entry);
+        } else if (mode == ':' && edit) {
+            const int row = text.toInt();
+            if (row > 0 && row <= edit->blockCount()) {
+                hits.append({0, {tr("Go to line %1").arg(row), edit->document()->findBlockByNumber(row - 1).text().trimmed(),
+                                 row, Studio::icon("my_location")}});
+            }
+        } else if (mode == '@' && edit) {
+            const auto &outline = edit->source()->outline();
+            for (auto it = outline.cbegin(); it != outline.cend(); ++it) {
+                add({it.value(), tr("Line %1").arg(it.key() + 1), it.key() + 1, Studio::icon("code")});
+            }
+        } else if (mode == '#' && !folder.isEmpty()) {
+            if (!started) {
+                started = true;
+                if (m_Overview.root == folder && !m_OverviewDirty) symbols = m_Overview;
+                else lookup.setFuture(Smali::overview(folder, smaliBuffers()));
+            }
+            pending = lookup.isRunning();
+            for (auto it = symbols.definitions.cbegin(); it != symbols.definitions.cend(); ++it) {
+                add({it.key().section("->", -1), it.key(), QVariant::fromValue(it.value()), Studio::icon("code")});
+                if (text.isEmpty() && hits.size() >= 80) break;
+            }
+        } else if (mode.isNull()) {
+            QSet<QString> seen;
+            const auto include = [&](const QString &path, int rank) {
+                if (path.isEmpty() || seen.contains(path)) return;
+                seen.insert(path);
+                add({path.section('/', -1), path, path, {}}, rank);
+            };
+            int rank = 120;
+            for (const auto &path : std::as_const(m_RecentTabs)) {
+                if (QFileInfo::exists(path)) include(path, rank--);
+            }
+            for (int i = 0; i < m_TabEditors->count(); ++i) include(m_TabEditors->tabToolTip(i), 20);
+            if (!text.isEmpty()) {
+                for (const auto &path : std::as_const(m_Index.folders)) {
+                    add({path.section('/', -1), path, path, Studio::icon("folder")});
+                }
+            }
+            for (const auto &path : std::as_const(m_Index.files)) {
+                include(path, 0);
+                if (text.isEmpty() && hits.size() >= 80) break;
+            }
+            pending = m_FileIndexJob.isRunning();
+        }
+        const auto count = qMin(80, hits.size());
+        std::partial_sort(hits.begin(), hits.begin() + count, hits.end(), [](const Hit &a, const Hit &b) {
+            return a.score == b.score ? a.entry.name < b.entry.name : a.score > b.score;
+        });
+        for (int i = 0; i < count; ++i) {
+            const auto &entry = hits.at(i).entry;
+            auto item = new QTreeWidgetItem(results, {entry.name, entry.detail});
+            item->setIcon(0, entry.icon.isNull() && entry.target.typeId() == QMetaType::QString ? Studio::fileIcon(QFileInfo(entry.detail)) : entry.icon);
+            item->setForeground(1, Studio::muted());
+            item->setToolTip(1, entry.detail);
+            item->setData(0, Qt::UserRole, entry.target);
         }
         results->setCurrentItem(results->topLevelItem(0));
-        hint->setText(!results->currentItem() ? tr("No matches. Try a different search.")
-            : command ? tr("Commands    Enter to run    Esc to cancel") : tr("Files    Enter to open    > for commands    Esc to cancel"));
+        hint->setText(pending ? tr("Indexing project…") : !count ? tr("No matches. Try a different search.")
+            : tr("Enter to open    Esc to cancel    @ symbols    # Smali    : line    > commands"));
     };
+    connect(&lookup, &QFutureWatcherBase::finished, &dialog, [&] {
+        if (!lookup.isCanceled()) {
+            symbols = lookup.result();
+            search();
+        }
+    });
+    connect(&m_FileIndexJob, &QFutureWatcherBase::finished, &dialog, search);
     connect(query, &QLineEdit::textChanged, &dialog, search);
     connect(query, &QLineEdit::returnPressed, &dialog, [&] { if (results->currentItem()) dialog.accept(); });
     connect(results, &QTreeWidget::itemActivated, &dialog, &QDialog::accept);
@@ -426,14 +517,28 @@ void MainWindow::quickOpen(bool commands)
     }
     if (commands) {
         query->setText("> ");
+    } else if (!initial.isEmpty()) {
+        query->setText(initial);
     } else {
         search();
     }
     query->setFocus();
-    if (dialog.exec() == QDialog::Accepted && results->currentItem()) {
+    const auto accepted = dialog.exec() == QDialog::Accepted;
+    lookup.cancel();
+    if (accepted && results->currentItem()) {
         const auto value = results->currentItem()->data(0, Qt::UserRole);
         if (auto action = value.value<QAction *>()) {
             action->trigger();
+        } else if (value.canConvert<SearchMatch>()) {
+            openMatch(value.value<SearchMatch>());
+        } else if (value.typeId() == QMetaType::Int) {
+            if (auto editor = activeEditor()) {
+                remember(editor->textCursor());
+                editor->gotoLine(value.toInt());
+                editor->setFocus();
+            }
+        } else if (QFileInfo(value.toString()).isDir()) {
+            revealFolder(value.toString());
         } else {
             openFile(value.toString());
         }

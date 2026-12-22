@@ -11,7 +11,10 @@ class ApkRecompileWorker : public QObject
 public:
     explicit ApkRecompileWorker(const QString &folder, const QStringList &arguments, QObject *parent = nullptr);
     static QString outputPath(const QString &folder, const QStringList &arguments, QString &error);
+    static QString signedOutputPath(const QString &folder, const QStringList &arguments, QString &error);
     static bool build(const QString &folder, const QStringList &arguments, QString &output, QString &error);
+    static bool buildSigned(const QString &folder, const QStringList &arguments, const ToolTask::Progress &progress,
+                            QString &output, QString &error);
     static bool deploy(const QString &folder, const QStringList &arguments, const QString &serial,
                        const ToolTask::Progress &progress, QString &output, QString &error);
 private:

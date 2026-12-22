@@ -71,6 +71,14 @@ class LabelButton final : public QToolButton
 public:
     using QToolButton::QToolButton;
 
+    QSize sizeHint() const override
+    {
+        if (!property("selector").toBool()) return QToolButton::sizeHint();
+        const int padding = popupMode() == MenuButtonPopup ? 13 : 9;
+        const int h = qMax(fontMetrics().height() + 12, 32);
+        return {padding * 2 + iconSize().width() + 6 + fontMetrics().horizontalAdvance(text()) + arrowWidth(), h};
+    }
+
     void paintEvent(QPaintEvent *event) override
     {
         QStyleOptionToolButton option;
@@ -82,23 +90,57 @@ public:
         QStylePainter painter(this);
         const auto icon = option.icon;
         const auto text = option.text;
+        const auto size = option.iconSize;
+        const bool split = popupMode() == MenuButtonPopup;
+        const int arrow = arrowWidth();
         option.icon = {};
         option.text.clear();
+        // Let Qt handle focus, hover, keyboard and menu hit testing. Draw the
+        // visible content together so the menu arrow never shifts the label.
+        option.features &= ~(QStyleOptionToolButton::MenuButtonPopup | QStyleOptionToolButton::HasMenu);
+        option.subControls = QStyle::SC_ToolButton;
         painter.drawComplexControl(QStyle::CC_ToolButton, option);
 
-        const auto size = option.iconSize;
         const QFontMetricsF metrics(font(), painter.device());
-        const int gap = 5;
+        const int gap = 6;
         const int width = size.width() + gap + qCeil(metrics.horizontalAdvance(text));
-        const int left = property("launch").toBool() ? 13 : (rect().width() - width) / 2;
+        const int left = property("launch").toBool() ? 13 : (rect().width() - arrow - width) / 2;
         const int center = height() / 2;
         QRect image(left, center - size.height() / 2, size.width(), size.height());
         image = QStyle::visualRect(layoutDirection(), rect(), image);
-        icon.paint(&painter, image, Qt::AlignCenter, isEnabled() ? QIcon::Normal : QIcon::Disabled,
-                   isChecked() ? QIcon::On : QIcon::Off);
-        painter.setPen(option.palette.buttonText().color());
+        const auto ink = option.palette.buttonText().color();
+        if (split) {
+            auto glyph = icon.pixmap(size, devicePixelRatioF());
+            QPainter tint(&glyph);
+            tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            tint.fillRect(glyph.rect(), ink);
+            tint.end();
+            painter.drawPixmap(image, glyph);
+        } else {
+            icon.paint(&painter, image, Qt::AlignCenter, isEnabled() ? QIcon::Normal : QIcon::Disabled,
+                       isChecked() ? QIcon::On : QIcon::Off);
+        }
+        painter.setPen(ink);
         const int x = isRightToLeft() ? rect().width() - left - width : left + size.width() + gap;
         painter.drawText(QPointF(x, center + metrics.capHeight() / 2), text);
+        if (!arrow) return;
+        painter.setRenderHint(QPainter::Antialiasing);
+        const int edge = isRightToLeft() ? arrow : rect().width() - arrow;
+        if (split) {
+            auto separator = ink;
+            separator.setAlpha(70);
+            painter.fillRect(edge, 7, 1, height() - 14, separator);
+        }
+        const qreal inset = split ? arrow / 2.0 : arrow / 2.0 + 5;
+        const qreal cx = isRightToLeft() ? inset : rect().width() - inset;
+        painter.setPen(QPen(ink, 1.55, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawPolyline(QPolygonF{{cx - 3.5, center - 1.5}, {cx, center + 2.0}, {cx + 3.5, center - 1.5}});
+    }
+private:
+    int arrowWidth() const
+    {
+        if (!property("selector").toBool() || !menu()) return 0;
+        return popupMode() == MenuButtonPopup ? 28 : 18;
     }
 };
 
@@ -163,6 +205,16 @@ QIcon Studio::fileIcon(const QFileInfo &file)
         {"dex", "memory"}, {"so", "memory"}, {"jar", "deployed_code"}, {"txt", "description"}
     };
     return icon(types.value(file.suffix().toLower(), "draft"));
+}
+
+QToolButton *Studio::selector(QWidget *parent)
+{
+    auto button = new LabelButton(parent);
+    button->setProperty("selector", true);
+    button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    button->setIconSize(QSize(18, 18));
+    button->setFocusPolicy(Qt::StrongFocus);
+    return button;
 }
 
 QToolButton *Studio::button(QAction *action, QWidget *parent, bool withText)
@@ -249,6 +301,18 @@ void Studio::applyTheme(bool dark)
     QFile sheet(":/studio.qss");
     if (sheet.open(QIODevice::ReadOnly)) {
         auto style = QString::fromUtf8(sheet.readAll());
+        if (QSettings().value("compact", false).toBool()) {
+            style += R"(
+QToolBar { padding: 2px 4px; spacing: 1px; }
+QToolBar#ToolWindows { padding: 3px; spacing: 3px; }
+QToolBar#ToolWindows QToolButton { padding: 4px; }
+QTreeView::item, QListView::item { padding: 2px; }
+QLineEdit, QComboBox { padding: 3px 6px; }
+QPushButton { padding: 3px 9px; }
+QTabWidget#Editors QTabBar::tab { padding: 4px 8px; }
+QHeaderView::section { padding: 4px; }
+)";
+        }
         for (auto it = colors.cbegin(); it != colors.cend(); ++it) {
             style.replace(it.key(), it.value());
         }

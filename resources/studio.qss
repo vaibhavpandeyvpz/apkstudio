@@ -1,4 +1,9 @@
 /* Colors are resolved once per theme in Studio::applyTheme. */
+QLabel#Badge { background: @accent; color: @base; padding: 0 3px; min-width: 8px; font-size: 10px; font-weight: 600; border-radius: 5px; }
+QToolButton#StickyMethod { background: @panel; border: none; border-bottom: 1px solid @edge; border-radius: 0; color: @muted; padding: 3px 10px; }
+QToolButton#StickyMethod:hover, QToolButton#StickyMethod:focus { color: @accent; border-bottom-color: @accent; }
+QToolButton#RowAction { background: @panel; color: @muted; padding: 0; }
+QToolButton#RowAction:hover { color: @accent; background: @selection; }
 QMainWindow::separator { background: @edge; width: 3px; height: 3px; }
 QMainWindow::separator:hover { background: @accent; }
 QMenuBar { background: @chrome; padding: 2px 5px; }
@@ -25,6 +30,13 @@ QPushButton:default:disabled, QPushButton[primary="true"]:disabled { background:
 QPushButton:focus, QToolButton:focus { border-color: @accent; }
 QPushButton:default:focus { border: 1px solid @text; }
 QToolButton::menu-indicator { image: none; }
+QToolButton#BuildButton { background: @primary; color: @onPrimary; padding: 0; }
+QToolButton#BuildButton:hover { background: @actionHover; }
+QToolButton#BuildButton:disabled { background: @hover; color: @disabled; }
+QToolButton#BuildButton::menu-button { width: 28px; border: none; }
+QToolButton#BuildButton::menu-arrow { image: none; }
+QProgressBar { background: @hover; color: @text; text-align: center; border-radius: 3px; }
+QProgressBar::chunk { background: @selection; border-radius: 3px; }
 QToolButton#Brand { background: @selection; border-radius: 10px; padding: 8px; }
 QToolButton#QuickAccess { background: @base; border-color: @border; padding: 4px 10px; color: @muted; }
 QToolButton#QuickAccess:hover, QToolButton#QuickAccess:focus { border-color: @accent; color: @text; }

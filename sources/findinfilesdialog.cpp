@@ -1,416 +1,30 @@
 #include <QApplication>
-#include <QSaveFile>
-#include <QCryptographicHash>
-#include <QSignalBlocker>
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QFont>
-#include <QFormLayout>
-#include <QGroupBox>
-#include <QHBoxLayout>
-#include <QListWidgetItem>
-#include <QMap>
-#include <QMessageBox>
-#include <QPushButton>
-#include <QRegularExpression>
-#include <QScrollBar>
-#include <QSizePolicy>
-#include <QStringConverter>
-#include <QTextBlock>
-#include <QTextCursor>
-#include <QTextStream>
-#include <QVBoxLayout>
+#include <QStatusBar>
+#include <QTabWidget>
 #include "findinfilesdialog.h"
 #include "mainwindow.h"
-#include "studio.h"
 #include "sourcecodeedit.h"
+#include "studio.h"
 #include "searchpattern.h"
+#include <QCheckBox>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QMessageBox>
+#include <QPromise>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QShortcut>
+#include <QThreadPool>
+#include <QStringTokenizer>
 
-FindInFilesDialog::FindInFilesDialog(MainWindow *parent)
-    : QDialog(parent), m_MainWindow(parent), m_SearchRoot()
+namespace {
+QByteArray digest(const QString &text)
 {
-    setWindowTitle(tr("Find in Files"));
-    setMinimumSize(512, 384);
-    resize(640, 480);
-    buildUI();
+    return QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256);
 }
 
-void FindInFilesDialog::buildUI()
+QString readDisk(const QString &path, bool *bom = nullptr)
 {
-    auto mainLayout = new QVBoxLayout(this);
-    mainLayout->setContentsMargins(8, 8, 8, 8);
-    mainLayout->setSpacing(8);
-    
-    // Search input and options
-    auto searchLayout = new QHBoxLayout;
-    searchLayout->addWidget(new QLabel(tr("Search:"), this));
-    m_EditSearch = new QLineEdit(this);
-    m_EditSearch->setAccessibleName(tr("Search in files"));
-    m_EditSearch->setPlaceholderText(tr("Enter search term..."));
-    searchLayout->addWidget(m_EditSearch);
-    
-    auto searchButton = new QPushButton(tr("Search"), this);
-    searchButton->setDefault(true);
-    connect(searchButton, &QPushButton::clicked, this, &FindInFilesDialog::handleSearch);
-    searchLayout->addWidget(searchButton);
-    mainLayout->addLayout(searchLayout);
-    auto replaceLayout = new QHBoxLayout;
-    m_ReplaceMode = new QCheckBox(tr("Replace"), this);
-    m_Replacement = new QLineEdit(this);
-    m_Replacement->setAccessibleName(tr("Replacement text"));
-    m_Replacement->setPlaceholderText(tr("Replacement text (empty removes matches)"));
-    m_Apply = new QPushButton(tr("Replace checked"), this);
-    m_Apply->setEnabled(false);
-    m_Apply->setAutoDefault(false);
-    replaceLayout->addWidget(m_ReplaceMode);
-    replaceLayout->addWidget(m_Replacement, 1);
-    replaceLayout->addWidget(m_Apply);
-    mainLayout->addLayout(replaceLayout);
-    m_Replacement->setEnabled(false);
-    connect(m_ReplaceMode, &QCheckBox::toggled, this, [this](bool on) {
-        m_Replacement->setEnabled(on);
-        updateResults();
-    });
-    connect(m_Apply, &QPushButton::clicked, this, &FindInFilesDialog::applyReplacements);
-    
-    // Options group
-    auto optionsGroup = new QGroupBox(tr("Options"), this);
-    optionsGroup->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    auto optionsLayout = new QHBoxLayout(optionsGroup);
-    m_CheckCase = new QCheckBox(tr("Case Sensitive"), this);
-    m_CheckWhole = new QCheckBox(tr("Whole Words"), this);
-    m_CheckRegexp = new QCheckBox(tr("Use Regexp"), this);
-    optionsLayout->addWidget(m_CheckCase);
-    optionsLayout->addWidget(m_CheckWhole);
-    optionsLayout->addWidget(m_CheckRegexp);
-    optionsLayout->addStretch();
-    mainLayout->addWidget(optionsGroup);
-    auto reset = [this] {
-        m_Apply->setEnabled(false);
-        m_Matches.clear();
-        m_Snapshots.clear();
-        m_ResultsList->clear();
-        m_PreviewText->clear();
-        m_LabelStatus->setText(tr("Search to preview matches."));
-    };
-    connect(m_EditSearch, &QLineEdit::textChanged, this, reset);
-    for (auto box : {m_CheckCase, m_CheckWhole, m_CheckRegexp}) {
-        connect(box, &QCheckBox::toggled, this, reset);
-    }
-    
-    // Splitter for results and preview
-    m_Splitter = new QSplitter(Qt::Horizontal, this);
-    
-    // Results list
-    m_ResultsList = new QListWidget(this);
-    m_ResultsList->setAlternatingRowColors(true);
-    connect(m_ResultsList, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
-        QSignalBlocker blocker(m_ResultsList);
-        const int row = m_ResultsList->row(item);
-        int header = row;
-        while (header > 0 && m_ResultsList->item(header)->data(Qt::UserRole).canConvert<SearchMatch>()) {
-            --header;
-        }
-        int checked = 0, count = 0;
-        for (int i = header + 1; i < m_ResultsList->count(); ++i) {
-            auto child = m_ResultsList->item(i);
-            if (!child->data(Qt::UserRole).canConvert<SearchMatch>()) {
-                break;
-            }
-            if (row == header) {
-                child->setCheckState(item->checkState());
-            }
-            checked += child->checkState() == Qt::Checked;
-            ++count;
-        }
-        m_ResultsList->item(header)->setCheckState(!checked ? Qt::Unchecked
-                : checked == count ? Qt::Checked : Qt::PartiallyChecked);
-        handleResultSelectionChanged();
-    });
-    connect(m_Replacement, &QLineEdit::textChanged, this, &FindInFilesDialog::handleResultSelectionChanged);
-    connect(m_ResultsList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
-        if (!m_ReplaceMode->isChecked()) {
-            onResultClicked(item);
-        }
-    });
-    connect(m_ResultsList, &QListWidget::itemActivated, this, &FindInFilesDialog::onResultClicked);
-    connect(m_ResultsList, &QListWidget::itemSelectionChanged, this, &FindInFilesDialog::handleResultSelectionChanged);
-    m_Splitter->addWidget(m_ResultsList);
-    
-    // Preview text
-    m_PreviewText = new QTextEdit(this);
-    m_PreviewText->setReadOnly(true);
-    m_PreviewText->setFont(Studio::editorFont());
-    m_Splitter->addWidget(m_PreviewText);
-    
-    m_Splitter->setStretchFactor(0, 1);
-    m_Splitter->setStretchFactor(1, 1);
-    mainLayout->addWidget(m_Splitter, 1); // Add with stretch factor 1 to fill remaining space
-    
-    // Progress bar
-    m_ProgressBar = new QProgressBar(this);
-    m_ProgressBar->setVisible(false);
-    m_ProgressBar->setMinimum(0);
-    m_ProgressBar->setMaximum(0); // Indeterminate
-    m_ProgressBar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    mainLayout->addWidget(m_ProgressBar);
-    
-    // Buttons
-    auto buttonBox = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    mainLayout->addWidget(buttonBox);
-    
-    // Status label
-    m_LabelStatus = new QLabel(tr("Ready"), this);
-    m_LabelStatus->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    mainLayout->addWidget(m_LabelStatus);
-    
-    setLayout(mainLayout);
-}
-
-void FindInFilesDialog::setSearchRoot(const QString &rootPath)
-{
-    if (rootPath != m_SearchRoot) {
-        m_SearchRoot = rootPath;
-        m_Apply->setEnabled(false);
-        m_Snapshots.clear();
-        m_Matches.clear();
-        m_ResultsList->clear();
-        m_PreviewText->clear();
-        m_LabelStatus->setText(tr("Ready"));
-    }
-}
-
-void FindInFilesDialog::scanDirectory(const QString &dirPath, const QRegularExpression &pattern)
-{
-    const auto entries = QDir(dirPath).entryInfoList(
-        QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDir::Name | QDir::DirsFirst);
-    for (const QFileInfo &info : entries) {
-        if (info.isSymLink() || info.isJunction() || info.fileName() == ".git") {
-            continue;
-        }
-        if (info.isDir()) {
-            scanDirectory(info.absoluteFilePath(), pattern);
-            continue;
-        }
-        const auto path = info.absoluteFilePath();
-        if (!SourceCodeEdit::isTextFile(path)) {
-            continue;
-        }
-        const auto content = readText(path);
-        if (content.isEmpty()) {
-            continue;
-        }
-        const int before = m_Matches.size();
-        int lineNumber = 0;
-        for (auto view : QStringTokenizer{QStringView(content), u'\n'}) {
-            if (view.endsWith(u'\r')) {
-                view.chop(1);
-            }
-            const QString line = view.toString();
-            ++lineNumber;
-            auto matches = pattern.globalMatch(line);
-            while (matches.hasNext()) {
-                const auto match = matches.next();
-                if (match.capturedLength() > 0) {
-                    m_Matches.append(SearchMatch{path, lineNumber, line,
-                        int(match.capturedStart()), int(match.capturedLength())});
-                }
-            }
-        }
-        if (m_Matches.size() > before) {
-            m_Snapshots.insert(path, QCryptographicHash::hash(content.toUtf8(), QCryptographicHash::Sha256));
-        }
-    }
-}
-
-void FindInFilesDialog::performSearch()
-{
-    m_Snapshots.clear();
-    m_Apply->setEnabled(false);
-    QString searchTerm = m_EditSearch->text();
-    if (searchTerm.isEmpty()) {
-        m_LabelStatus->setText(tr("Please enter a search term."));
-        return;
-    }
-    
-    if (m_SearchRoot.isEmpty()) {
-        m_LabelStatus->setText(tr("No project folder selected."));
-        return;
-    }
-    
-    m_Matches.clear();
-    m_ResultsList->clear();
-    m_PreviewText->clear();
-    
-    const auto pattern = makeSearchPattern(searchTerm, m_CheckRegexp->isChecked(),
-                                          m_CheckWhole->isChecked(), m_CheckCase->isChecked());
-    if (!pattern.isValid()) {
-        m_LabelStatus->setText(tr("Invalid regular expression: %1").arg(pattern.errorString()));
-        return;
-    }
-    m_ProgressBar->setVisible(true);
-    m_LabelStatus->setText(tr("Searching..."));
-    scanDirectory(m_SearchRoot, pattern);
-    
-    m_ProgressBar->setVisible(false);
-    updateResults();
-}
-
-void FindInFilesDialog::updateResults()
-{
-    m_ResultsList->clear();
-    
-    int matchCount = m_Matches.size();
-    m_Apply->setEnabled(matchCount && m_ReplaceMode->isChecked());
-    if (matchCount == 0) {
-        m_LabelStatus->setText(tr("No matches found."));
-        return;
-    }
-    
-    // Group matches by file
-    QMap<QString, QList<SearchMatch>> fileMatches;
-    for (const SearchMatch &match : m_Matches) {
-        fileMatches[match.filePath].append(match);
-    }
-    
-    // Add items to list
-    for (auto it = fileMatches.begin(); it != fileMatches.end(); ++it) {
-        QString filePath = it.key();
-        QString relativePath = QDir(m_SearchRoot).relativeFilePath(filePath);
-        
-        // File header item
-        auto headerItem = new QListWidgetItem(QString("%1 (%2 matches)").arg(relativePath).arg(it.value().size()));
-        headerItem->setData(Qt::UserRole, QVariant::fromValue<QString>(QString())); // Empty string indicates header
-        QFont headerFont = headerItem->font();
-        headerFont.setBold(true);
-        headerItem->setFont(headerFont);
-        headerItem->setIcon(Studio::fileIcon(QFileInfo(filePath)));
-        if (m_ReplaceMode->isChecked()) {
-            headerItem->setCheckState(Qt::Checked);
-        }
-        m_ResultsList->addItem(headerItem);
-        
-        // Match items
-        for (const SearchMatch &match : it.value()) {
-            QString displayText = QString("  %1: %2").arg(match.lineNumber).arg(match.lineText.trimmed());
-            if (displayText.length() > 100) {
-                displayText = displayText.left(100) + "...";
-            }
-            auto item = new QListWidgetItem(displayText);
-            item->setData(Qt::UserRole, QVariant::fromValue<SearchMatch>(match));
-            if (m_ReplaceMode->isChecked()) {
-                item->setCheckState(Qt::Checked);
-            }
-            m_ResultsList->addItem(item);
-        }
-    }
-    
-    m_LabelStatus->setText(tr("%1 match%2 in %3 file%4")
-                          .arg(matchCount)
-                          .arg(matchCount == 1 ? "" : "es")
-                          .arg(fileMatches.size())
-                          .arg(fileMatches.size() == 1 ? "" : "s"));
-}
-
-void FindInFilesDialog::handleSearch()
-{
-    performSearch();
-}
-
-void FindInFilesDialog::handleResultSelectionChanged()
-{
-    auto item = m_ResultsList->currentItem();
-    if (!item) {
-        m_PreviewText->clear();
-        return;
-    }
-    
-    const auto data = item->data(Qt::UserRole);
-    if (!data.canConvert<SearchMatch>()) {
-        m_PreviewText->clear();
-        return;
-    }
-    const auto match = data.value<SearchMatch>();
-    const auto content = readText(match.filePath);
-    if (QCryptographicHash::hash(content.toUtf8(), QCryptographicHash::Sha256) != m_Snapshots.value(match.filePath)) {
-        m_PreviewText->setPlainText(tr("File changed. Search again to refresh the preview."));
-        return;
-    }
-    QString proposed = match.lineText;
-    if (m_ReplaceMode->isChecked()) {
-        // Matches on one line are contiguous. Apply them in reverse to keep offsets valid.
-        int last = m_ResultsList->currentRow();
-        auto sameLine = [this, &match](int row) {
-            auto result = m_ResultsList->item(row);
-            return result && result->data(Qt::UserRole).value<SearchMatch>() == match;
-        };
-        while (sameLine(last + 1)) {
-            ++last;
-        }
-        for (int row = last; sameLine(row); --row) {
-            const auto result = m_ResultsList->item(row);
-            if (result->checkState() == Qt::Checked) {
-                const auto part = result->data(Qt::UserRole).value<SearchMatch>();
-                proposed.replace(part.matchStart, part.matchLength, m_Replacement->text());
-            }
-        }
-    }
-    const auto lines = content.split('\n');
-    const int first = qMax(0, match.lineNumber - 6);
-    const int end = qMin(lines.size(), match.lineNumber + 5);
-    QString preview;
-    int offset = 0;
-    for (int i = first; i < end; ++i) {
-        preview += QString::number(i + 1).rightJustified(4, ' ') + ": ";
-        if (i + 1 == match.lineNumber) {
-            offset = preview.size() + match.matchStart;
-            preview += match.lineText + '\n';
-            if (proposed != match.lineText) {
-                preview += "   →  " + proposed + '\n';
-            }
-        } else {
-            preview += lines[i].chopped(lines[i].endsWith('\r') ? 1 : 0) + '\n';
-        }
-    }
-    m_PreviewText->setPlainText(preview);
-    auto cursor = m_PreviewText->textCursor();
-    cursor.setPosition(offset);
-    cursor.setPosition(offset + match.matchLength, QTextCursor::KeepAnchor);
-    m_PreviewText->setTextCursor(cursor);
-    m_PreviewText->ensureCursorVisible();
-}
-
-void FindInFilesDialog::onResultClicked(QListWidgetItem *item)
-{
-    if (!item) {
-        return;
-    }
-    
-    QVariant data = item->data(Qt::UserRole);
-    if (!data.canConvert<SearchMatch>()) {
-        return; // Header item, do nothing
-    }
-    
-    if (m_MainWindow && !m_MainWindow->openMatch(data.value<SearchMatch>())) {
-        m_LabelStatus->setText(tr("The file changed. Run the search again."));
-    }
-}
-
-void FindInFilesDialog::showReplacement()
-{
-    m_ReplaceMode->setChecked(true);
-    m_EditSearch->setFocus();
-}
-
-QString FindInFilesDialog::readText(const QString &path, bool *bom) const
-{
-    if (m_MainWindow) {
-        if (auto editor = qobject_cast<SourceCodeEdit *>(m_MainWindow->findTabWidget(path))) {
-            return editor->document()->toRawText().replace(QChar::ParagraphSeparator, '\n');
-        }
-    }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         return {};
@@ -425,17 +39,441 @@ QString FindInFilesDialog::readText(const QString &path, bool *bom) const
     return QString::fromUtf8(bytes);
 }
 
+void searchProject(QPromise<FileMatches> &job, const QString &directory,
+                   const QRegularExpression &pattern, const QHash<QString, QString> &buffers,
+                   const QString &first)
+{
+    const auto scan = [&](const QString &path) {
+        if (!SourceCodeEdit::isTextFile(path)) {
+            return;
+        }
+        const QString source = buffers.contains(path) ? buffers.value(path) : readDisk(path);
+        FileMatches group;
+        group.path = path;
+        int row = 0;
+        for (auto line : QStringTokenizer{QStringView(source), u'\n'}) {
+            if (job.isCanceled()) {
+                return;
+            }
+            ++row;
+            if (line.endsWith(u'\r')) {
+                line.chop(1);
+            }
+            auto hits = pattern.globalMatchView(line);
+            QString content;
+            while (hits.hasNext() && !job.isCanceled()) {
+                auto hit = hits.next();
+                if (hit.capturedLength()) {
+                    if (content.isNull()) {
+                        content = line.toString();
+                    }
+                    group.hits.append({path, row, content, int(hit.capturedStart()), int(hit.capturedLength())});
+                }
+            }
+        }
+        if (!group.hits.isEmpty() && !job.isCanceled()) {
+            group.snapshot = digest(source);
+            job.addResult(std::move(group));
+        }
+    };
+    const auto walk = [&](auto &&self, const QString &folder) -> void {
+        const auto entries = QDir(folder).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+        for (const auto &info : entries) {
+            if (job.isCanceled()) {
+                return;
+            }
+            if (info.isSymLink() || info.isJunction() || info.fileName() == ".git") {
+                continue;
+            }
+            if (info.isDir()) {
+                self(self, info.absoluteFilePath());
+            } else if (info.isFile() && info.absoluteFilePath() != first) {
+                scan(info.absoluteFilePath());
+            }
+        }
+    };
+    if (!first.isEmpty()) {
+        scan(first);
+    }
+    walk(walk, directory);
+}
+}
+
+// Flat storage per file. The view only requests text and icons for visible rows.
+class SearchResults final : public QAbstractItemModel
+{
+public:
+    explicit SearchResults(QObject *parent) : QAbstractItemModel(parent) {}
+    QList<FileMatches> groups;
+    QList<QSet<int>> excluded;
+    int total = 0;
+    bool replace = false;
+
+    void clear()
+    {
+        beginResetModel();
+        groups.clear();
+        excluded.clear();
+        total = 0;
+        endResetModel();
+    }
+
+    void append(const FileMatches &file)
+    {
+        beginInsertRows({}, groups.size(), groups.size());
+        total += file.hits.size();
+        groups << file;
+        excluded.append(QSet<int>());
+        endInsertRows();
+    }
+
+    int columnCount(const QModelIndex & = {}) const override { return 1; }
+    int rowCount(const QModelIndex &parent = {}) const override
+    {
+        if (!parent.isValid()) {
+            return groups.size();
+        }
+        return parent.internalId() ? 0 : groups.at(parent.row()).hits.size();
+    }
+    QModelIndex index(int row, int column, const QModelIndex &parent = {}) const override
+    {
+        return hasIndex(row, column, parent) ? createIndex(row, column, quintptr(parent.row() + 1)) : QModelIndex{};
+    }
+    QModelIndex parent(const QModelIndex &item) const override
+    {
+        return item.internalId() ? index(int(item.internalId()) - 1, 0) : QModelIndex{};
+    }
+    Qt::ItemFlags flags(const QModelIndex &item) const override
+    {
+        auto value = QAbstractItemModel::flags(item);
+        return replace ? value | Qt::ItemIsUserCheckable : value;
+    }
+    QVariant data(const QModelIndex &item, int role) const override
+    {
+        if (!item.isValid()) {
+            return {};
+        }
+        const bool child = item.internalId();
+        const int file = child ? int(item.internalId()) - 1 : item.row();
+        const auto &group = groups.at(file);
+        if (replace && role == Qt::CheckStateRole) {
+            const auto &skip = excluded.at(file);
+            if (child) {
+                return skip.contains(item.row()) ? Qt::Unchecked : Qt::Checked;
+            }
+            return skip.isEmpty() ? Qt::Checked : skip.size() == group.hits.size() ? Qt::Unchecked : Qt::PartiallyChecked;
+        }
+        if (!child) {
+            if (role == Qt::ToolTipRole) return group.path;
+            if (role == Qt::DecorationRole) return Studio::fileIcon(QFileInfo(group.path));
+            if (role == Qt::DisplayRole) return QFileInfo(group.path).fileName() + "   (" + QString::number(group.hits.size()) + ")";
+            if (role == Qt::FontRole) {
+                auto font = QApplication::font();
+                font.setWeight(QFont::DemiBold);
+                return font;
+            }
+            return {};
+        }
+        const auto &hit = group.hits.at(item.row());
+        if (role == Qt::UserRole) return QVariant::fromValue(hit);
+        if (role == Qt::ToolTipRole) return hit.lineText.toHtmlEscaped();
+        if (role == Qt::DisplayRole) {
+            auto prefix = hit.lineText.left(hit.matchStart);
+            const auto lead = prefix.size() > 17 ? "…" + prefix.right(16) : prefix;
+            return QString::number(hit.lineNumber) + "    " + (lead + hit.lineText.mid(hit.matchStart, 140)).trimmed();
+        }
+        return {};
+    }
+    bool setData(const QModelIndex &item, const QVariant &value, int role) override
+    {
+        if (!item.isValid() || !replace || role != Qt::CheckStateRole) return false;
+        const auto header = item.internalId() ? item.parent() : item;
+        auto &skip = excluded[header.row()];
+        if (item.internalId()) {
+            if (value.toInt() == Qt::Checked) skip.remove(item.row());
+            else skip.insert(item.row());
+            emit dataChanged(item, item);
+        } else {
+            skip.clear();
+            if (value.toInt() != Qt::Checked) {
+                for (int i = 0; i < rowCount(header); ++i) skip.insert(i);
+            }
+            emit dataChanged(index(0, 0, header), index(rowCount(header) - 1, 0, header));
+        }
+        emit dataChanged(header, header);
+        return true;
+    }
+};
+
+FindInFilesDialog::FindInFilesDialog(MainWindow *parent) : QWidget(parent), m_MainWindow(parent)
+{
+    auto layout = new QVBoxLayout(this);
+    layout->setContentsMargins(9, 6, 9, 8);
+    auto row = new QHBoxLayout;
+    m_EditSearch = new QLineEdit(this);
+    m_EditSearch->setAccessibleName(tr("Search in files"));
+    m_EditSearch->setPlaceholderText(tr("Find in files"));
+    m_EditSearch->setClearButtonEnabled(true);
+    m_EditSearch->addAction(Studio::icon("search"), QLineEdit::LeadingPosition);
+    row->addWidget(m_EditSearch, 1);
+    auto stop = new QToolButton(this);
+    stop->setIcon(Studio::icon("close"));
+    stop->setToolTip(tr("Cancel search"));
+    auto policy = stop->sizePolicy();
+    policy.setRetainSizeWhenHidden(true);
+    stop->setSizePolicy(policy);
+    stop->setEnabled(false);
+    stop->hide();
+    stop->setObjectName("CancelSearch");
+    row->addWidget(stop);
+    layout->addLayout(row);
+    auto options = new QHBoxLayout;
+    options->addWidget(m_CheckCase = new QCheckBox(tr("Match case")));
+    options->addWidget(m_CheckWhole = new QCheckBox(tr("Whole words")));
+    options->addWidget(m_CheckRegexp = new QCheckBox(tr("Regex")));
+    options->addStretch();
+    layout->addLayout(options);
+    auto mode = new QHBoxLayout;
+    auto scope = new QLabel(this);
+    scope->setObjectName("Scope");
+    scope->setTextFormat(Qt::PlainText);
+    scope->setProperty("secondary", true);
+    scope->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    mode->addWidget(scope, 1);
+    mode->addWidget(m_ReplaceMode = new QCheckBox(tr("Replace")));
+    layout->addLayout(mode);
+    m_Replacement = new QLineEdit(this);
+    m_Replacement->setAccessibleName(tr("Replacement text"));
+    m_Replacement->setPlaceholderText(tr("Replacement text (empty removes matches)"));
+    layout->addWidget(m_Replacement);
+    m_LabelStatus = new QLabel(this);
+    m_LabelStatus->setWordWrap(true);
+    m_LabelStatus->setTextFormat(Qt::PlainText);
+    layout->addWidget(m_LabelStatus);
+    m_ResultsList = new QTreeView(this);
+    m_ResultsList->setAccessibleName(tr("Search results"));
+    m_ResultsList->setHeaderHidden(true);
+    m_ResultsList->setUniformRowHeights(true);
+    m_ResultsList->setIndentation(14);
+    m_ResultsList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_Model = new SearchResults(this);
+    m_ResultsList->setModel(m_Model);
+    layout->addWidget(m_ResultsList, 1);
+    m_PreviewText = new QTextEdit(this);
+    m_PreviewText->setAccessibleName(tr("Replacement preview"));
+    m_PreviewText->setReadOnly(true);
+    m_PreviewText->setMaximumHeight(104);
+    m_PreviewText->setFont(Studio::editorFont());
+    layout->addWidget(m_PreviewText);
+    m_Apply = new QPushButton(tr("Replace checked"), this);
+    layout->addWidget(m_Apply);
+    auto hints = new QLabel(tr("↑ ↓  Preview     Enter  Open     Esc  Editor"));
+    hints->setProperty("secondary", true);
+    layout->addWidget(hints);
+    m_Delay.setSingleShot(true);
+    connect(&m_Delay, &QTimer::timeout, this, &FindInFilesDialog::handleSearch);
+    connect(m_EditSearch, &QLineEdit::textChanged, this, &FindInFilesDialog::reset);
+    connect(m_EditSearch, &QLineEdit::returnPressed, this, &FindInFilesDialog::handleSearch);
+    for (auto box : {m_CheckCase, m_CheckWhole, m_CheckRegexp}) {
+        connect(box, &QCheckBox::toggled, this, &FindInFilesDialog::reset);
+    }
+    const auto replace = [this](bool on) {
+        m_Replacement->setVisible(on);
+        m_Apply->setVisible(on);
+        m_PreviewText->setVisible(on);
+        m_Model->replace = on;
+        m_ResultsList->viewport()->update();
+        preview();
+    };
+    replace(false);
+    connect(m_ReplaceMode, &QCheckBox::toggled, this, replace);
+    connect(m_Replacement, &QLineEdit::textChanged, this, &FindInFilesDialog::preview);
+    connect(m_Model, &QAbstractItemModel::dataChanged, this, &FindInFilesDialog::preview);
+    connect(m_Apply, &QPushButton::clicked, this, &FindInFilesDialog::applyReplacements);
+    connect(stop, &QToolButton::clicked, this, &FindInFilesDialog::cancelSearch);
+    connect(&m_Job, &QFutureWatcherBase::started, stop, [stop] { stop->setEnabled(true); stop->show(); });
+    connect(&m_Job, &QFutureWatcherBase::finished, this, [this, stop] {
+        stop->setEnabled(false);
+        stop->hide();
+        if (!m_Job.isCanceled()) {
+            m_Apply->setEnabled(m_Model->total > 0);
+            if (!m_Model->total) m_LabelStatus->setText(tr("No matches. Try a different search."));
+        }
+    });
+    connect(&m_Job, &QFutureWatcherBase::resultReadyAt, this, [this](int index) {
+        if (m_Job.isCanceled()) return;
+        const auto file = m_Job.resultAt(index);
+        m_Snapshots.insert(file.path, file.snapshot);
+        m_Model->append(file);
+        if (index == 0 || m_Model->total < 45) {
+            m_ResultsList->expand(m_Model->index(index, 0));
+        }
+        m_LabelStatus->setText(tr("%1 matches in %2 files").arg(m_Model->total).arg(m_Model->rowCount()));
+    });
+    connect(m_ResultsList->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &item) {
+        if (m_Model->replace) {
+            preview();
+        } else if (item.internalId()) {
+            QPointer<QWidget> prior = QApplication::focusWidget();
+            m_MainWindow->previewMatch(item.data(Qt::UserRole).value<SearchMatch>());
+            if (m_Highlighted) m_Highlighted->setSearchHits({});
+            m_Highlighted = m_MainWindow->activeEditor();
+            if (m_Highlighted) m_Highlighted->setSearchHits(m_Model->groups.at(item.parent().row()).hits);
+            if (prior && isAncestorOf(prior)) prior->setFocus();
+        }
+    });
+    connect(m_ResultsList, &QTreeView::activated, this, [this](const QModelIndex &item) {
+        if (item.internalId() && !m_MainWindow->openMatch(item.data(Qt::UserRole).value<SearchMatch>())) {
+            m_LabelStatus->setText(tr("File changed. Press Enter in the search box to refresh."));
+        }
+    });
+    for (auto key : {Qt::Key_Down, Qt::Key_Up}) {
+        auto shortcut = new QShortcut(key, m_EditSearch);
+        shortcut->setContext(Qt::WidgetShortcut);
+        connect(shortcut, &QShortcut::activated, this, [this] {
+            m_ResultsList->setFocus();
+            if (!m_ResultsList->currentIndex().isValid()) {
+                m_ResultsList->setCurrentIndex(m_Model->index(0, 0, m_Model->index(0, 0)));
+            }
+        });
+    }
+    auto escape = new QShortcut(Qt::Key_Escape, this);
+    escape->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(escape, &QShortcut::activated, this, [this] {
+        if (auto editor = m_MainWindow->activeEditor()) editor->setFocus();
+    });
+    reset();
+}
+
+FindInFilesDialog::~FindInFilesDialog() { m_Job.cancel(); }
+
+void FindInFilesDialog::focusQuery()
+{
+    m_EditSearch->setFocus();
+    m_EditSearch->selectAll();
+}
+
+void FindInFilesDialog::showReplacement()
+{
+    m_ReplaceMode->setChecked(true);
+    focusQuery();
+}
+
+void FindInFilesDialog::cancelSearch()
+{
+    m_Delay.stop();
+    if (m_Highlighted) m_Highlighted->setSearchHits({});
+    if (m_Job.isRunning()) {
+        m_Job.cancel();
+        m_Apply->setEnabled(false);
+        m_LabelStatus->setText(tr("Search cancelled. Press Enter to retry."));
+    }
+}
+
+void FindInFilesDialog::reset()
+{
+    m_Delay.stop();
+    findChild<QToolButton *>("CancelSearch")->hide();
+    m_Job.cancel();
+    m_Job.setFuture({});
+    if (m_Highlighted) m_Highlighted->setSearchHits({});
+    m_Snapshots.clear();
+    m_Model->clear();
+    m_PreviewText->clear();
+    m_Apply->setEnabled(false);
+    const bool ready = !m_EditSearch->text().isEmpty() && !m_SearchRoot.isEmpty();
+    m_LabelStatus->setText(ready ? tr("Searching…") : tr("Enter text to search this project."));
+    if (ready) m_Delay.start(220);
+}
+
+void FindInFilesDialog::setSearchRoot(const QString &path)
+{
+    if (path != m_SearchRoot) {
+        m_SearchRoot = path;
+        auto scope = findChild<QLabel *>("Scope");
+        scope->setText(tr("Project · %1").arg(QFileInfo(path).fileName()));
+        scope->setToolTip(path);
+        reset();
+    }
+}
+
+void FindInFilesDialog::handleSearch()
+{
+    reset();
+    m_Delay.stop();
+    if (m_SearchRoot.isEmpty() || m_EditSearch->text().isEmpty()) return;
+    auto pattern = makeSearchPattern(m_EditSearch->text(), m_CheckRegexp->isChecked(),
+                                     m_CheckWhole->isChecked(), m_CheckCase->isChecked());
+    if (!pattern.isValid()) {
+        m_LabelStatus->setText(pattern.errorString());
+        return;
+    }
+    QHash<QString, QString> buffers;
+    for (int i = 0; i < m_MainWindow->m_TabEditors->count(); ++i) {
+        if (auto editor = qobject_cast<SourceCodeEdit *>(m_MainWindow->m_TabEditors->widget(i))) {
+            buffers.insert(editor->filePath(), readText(editor->filePath()));
+        }
+    }
+    const auto current = m_MainWindow->activeEditor();
+    QString first = current ? current->filePath() : QString();
+    const auto info = QFileInfo(first);
+    if (!first.startsWith(m_SearchRoot + '/') || info.canonicalFilePath() != info.absoluteFilePath()
+            || first.contains("/.git/") || !info.isFile()) {
+        first.clear();
+    }
+    QPromise<FileMatches> job;
+    job.start();
+    m_Job.setFuture(job.future());
+    QThreadPool::globalInstance()->start([job = std::move(job), root = m_SearchRoot, pattern, buffers, first]() mutable {
+        searchProject(job, root, pattern, buffers, first);
+        job.finish();
+    });
+}
+
+void FindInFilesDialog::preview()
+{
+    m_PreviewText->clear();
+    auto item = m_ResultsList->currentIndex();
+    if (!m_Model->replace || !item.internalId()) return;
+    const auto group = item.parent().row();
+    const auto &hits = m_Model->groups.at(group).hits;
+    const auto &match = hits.at(item.row());
+    auto proposed = match.lineText;
+    int last = item.row();
+    while (last + 1 < hits.size() && hits.at(last + 1).lineNumber == match.lineNumber) ++last;
+    for (int i = last; i >= 0 && hits.at(i).lineNumber == match.lineNumber; --i) {
+        if (!m_Model->excluded.at(group).contains(i)) {
+            const auto &hit = hits.at(i);
+            proposed.replace(hit.matchStart, hit.matchLength, m_Replacement->text());
+        }
+    }
+    m_PreviewText->setPlainText(match.lineText + "\n→ " + proposed);
+}
+
+QString FindInFilesDialog::readText(const QString &path, bool *bom) const
+{
+    if (auto editor = qobject_cast<SourceCodeEdit *>(m_MainWindow->findTabWidget(path))) {
+        return editor->document()->toRawText().replace(QChar::ParagraphSeparator, '\n');
+    }
+    return readDisk(path, bom);
+}
+
 void FindInFilesDialog::applyReplacements()
 {
+    if (m_MainWindow->m_Task && (m_MainWindow->m_TaskFolder == m_SearchRoot
+            || m_MainWindow->m_TaskFolder.startsWith(m_SearchRoot + '/'))) {
+        m_LabelStatus->setText(tr("Wait for the current project task before replacing files."));
+        return;
+    }
     QMap<QString, QList<SearchMatch>> selected;
     int total = 0;
-    for (int i = 0; i < m_ResultsList->count(); ++i) {
-        auto item = m_ResultsList->item(i);
-        const auto value = item->data(Qt::UserRole);
-        if (item->checkState() == Qt::Checked && value.canConvert<SearchMatch>()) {
-            const auto match = value.value<SearchMatch>();
-            selected[match.filePath] << match;
-            ++total;
+    for (int i = 0; i < m_Model->groups.size(); ++i) {
+        const auto &group = m_Model->groups.at(i);
+        for (int j = 0; j < group.hits.size(); ++j) {
+            if (!m_Model->excluded.at(i).contains(j)) {
+                selected[group.path].append(group.hits.at(j));
+                ++total;
+            }
         }
     }
     if (!total) {
@@ -504,8 +542,8 @@ void FindInFilesDialog::applyReplacements()
         m_MainWindow->invalidateOverview();
         m_MainWindow->scheduleProblems();
     }
-    performSearch();
-    m_LabelStatus->setText(tr("Replaced %1 matches. Skipped %2 changed or unwritable files.").arg(changed).arg(skipped.size()));
+    handleSearch();
+    m_MainWindow->notifyUser(tr("Replaced %1 matches. Skipped %2 changed or unwritable files.").arg(changed).arg(skipped.size()));
     if (!skipped.isEmpty()) {
         QMessageBox::warning(this, tr("Skipped files"), skipped.join('\n'));
     }

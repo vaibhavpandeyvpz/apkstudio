@@ -8,6 +8,8 @@
 #include <QFile>
 #include <QInputDialog>
 #include <QMenu>
+#include <QPromise>
+#include <QThreadPool>
 #include <QMessageBox>
 #include <QSettings>
 #include <QStatusBar>
@@ -51,7 +53,9 @@ void MainWindow::watchFile(const QString &path)
 
 void MainWindow::checkDisk()
 {
-    const auto paths = m_DiskState.keys();
+    const auto paths = m_CheckAll || m_PendingPaths.isEmpty() ? m_DiskState.keys() : m_PendingPaths.values();
+    m_PendingPaths.clear();
+    m_CheckAll = false;
     for (const auto &path : paths) {
         auto widget = findTabWidget(path);
         if (!widget) {
@@ -133,6 +137,10 @@ void MainWindow::projectFileActions(QMenu &menu, const QString &path, int type)
 
 void MainWindow::changeFile(const QString &path, bool rename, bool remove)
 {
+    if (!m_TaskFolder.isEmpty() && (path == m_TaskFolder || path.startsWith(m_TaskFolder + '/'))) {
+        statusBar()->showMessage(tr("Wait for the active task before changing project files."), 5000);
+        return;
+    }
     const QFileInfo info(path);
     const QDir directory = rename || remove ? info.dir() : QDir(path);
     if (!directory.exists()) {
@@ -193,24 +201,84 @@ void MainWindow::changeFile(const QString &path, bool rename, bool remove)
     }
 }
 
-void MainWindow::refreshProjectFiles(const QString &path)
+void MainWindow::indexProjects()
 {
-    const auto folder = projectForFile(path);
+    m_FileIndexJob.cancel();
+    QStringList roots;
     for (int i = 0; i < m_ProjectsTree->topLevelItemCount(); ++i) {
-        auto root = m_ProjectsTree->topLevelItem(i);
-        if (root->data(0, Qt::UserRole + 2).toString() == folder) {
-            reloadChildren(root);
-            m_ProjectsTree->setCurrentItem(root);
-            for (QTreeWidgetItemIterator it(root); *it; ++it) {
-                if ((*it)->data(0, Qt::UserRole + 2).toString() == path) {
-                    m_ProjectsTree->setCurrentItem(*it);
-                    m_ProjectsTree->scrollToItem(*it);
+        roots << m_ProjectsTree->topLevelItem(i)->data(0, Qt::UserRole + 2).toString();
+    }
+    QPromise<ProjectIndex> task;
+    task.start();
+    m_FileIndexJob.setFuture(task.future());
+    QThreadPool::globalInstance()->start([task = std::move(task), roots]() mutable {
+        ProjectIndex index;
+        auto pending = roots;
+        while (!pending.isEmpty() && !task.isCanceled()) {
+            const auto folder = pending.takeLast();
+            index.folders << folder;
+            const auto entries = QDir(folder).entryInfoList(
+                QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+            for (const auto &entry : entries) {
+                if (task.isCanceled()) break;
+                if (entry.isSymLink() || entry.isJunction() || entry.fileName() == ".git") continue;
+                if (entry.isDir()) pending << entry.absoluteFilePath();
+                else if (entry.isFile()) index.files << entry.absoluteFilePath();
+            }
+        }
+        index.files.removeDuplicates();
+        index.folders.removeDuplicates();
+        task.addResult(std::move(index));
+        task.finish();
+    });
+}
+
+QTreeWidgetItem *MainWindow::treeItem(const QString &path)
+{
+    if (path.isEmpty()) return nullptr;
+    const auto root = projectForFile(path);
+    for (int i = 0; i < m_ProjectsTree->topLevelItemCount(); ++i) {
+        auto node = m_ProjectsTree->topLevelItem(i);
+        if (node->data(0, Qt::UserRole + 2).toString() != root) continue;
+        if (root == path) return node;
+        const auto parts = QDir(root).relativeFilePath(path).split('/');
+        for (const auto &part : parts) {
+            if (!node->data(0, Qt::UserRole + 4).toBool()) reloadChildren(node);
+            QTreeWidgetItem *next = nullptr;
+            for (int j = 0; j < node->childCount(); ++j) {
+                if (node->child(j)->text(0) == part) {
+                    next = node->child(j);
                     break;
                 }
             }
-            invalidateOverview();
-            updateBuildActions();
-            break;
+            if (!next) return nullptr;
+            node = next;
         }
+        return node;
     }
+    return nullptr;
+}
+
+void MainWindow::refreshProjectFiles(const QString &path)
+{
+    const auto root = projectForFile(path);
+    if (root.isEmpty()) return;
+    auto dir = QFileInfo(path).dir();
+    auto parent = treeItem(dir.absolutePath());
+    while (!parent && dir.absolutePath() != root && dir.cdUp()) parent = treeItem(dir.absolutePath());
+    if (!parent) return;
+    QStringList expanded;
+    for (QTreeWidgetItemIterator it(parent); *it && (*it == parent || (*it)->parent()); ++it) {
+        if ((*it)->isExpanded()) expanded << (*it)->data(0, Qt::UserRole + 2).toString();
+    }
+    reloadChildren(parent);
+    for (const auto &folder : expanded) {
+        if (auto node = treeItem(folder)) node->setExpanded(true);
+    }
+    auto selected = treeItem(path);
+    m_ProjectsTree->setCurrentItem(selected ? selected : parent);
+    if (selected) m_ProjectsTree->scrollToItem(selected);
+    indexProjects();
+    if (path.endsWith(".smali", Qt::CaseInsensitive)) invalidateOverview();
+    updateBuildActions();
 }

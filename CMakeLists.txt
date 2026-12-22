@@ -86,6 +86,9 @@ set(SOURCES
     sources/manifest.h
     sources/mainwindow.cpp
     sources/workspace.cpp
+    sources/tabs.cpp
+    sources/tasks.cpp
+    sources/polish.cpp
     sources/workspacepanels.cpp
     sources/projectfiles.cpp
     sources/terminal.cpp
@@ -97,6 +100,7 @@ set(SOURCES
     sources/smalinavigationdialog.cpp
     sources/sourcecodeedit.cpp
     sources/editorfeatures.cpp
+    sources/editorassist.cpp
     sources/studio.cpp
     sources/splashwindow.cpp
     sources/themedsyntaxhighlighter.cpp

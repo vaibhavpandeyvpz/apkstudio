@@ -34,10 +34,20 @@ public:
     SourceCodeEdit *source() { return m_Original ? m_Original.data() : this; }
     void toggleFold(int line = -1);
     void unfoldAll();
+    QVariantList foldedRows() const;
+    void restoreFolds(const QVariantList &rows);
     void toggleBookmark(int line = -1);
     void nextBookmark(bool previous);
     void addCursor(int direction);
     void selectNextOccurrence();
+    void smartSelect(bool shrink);
+    void quickFix();
+    void zoomEditor(int steps);
+    int scrollOffset() const { return m_ScrollOffset; }
+    void restoreScroll(int line, int offset);
+    void updateSticky();
+    void setSticky(bool on);
+    void setSearchHits(const QList<SearchMatch> &hits);
     bool editCursors(int key, const QString &text = {}, bool select = false);
     int cursorCount() const { return m_Cursors.size() + 1; }
     void setMapVisible(bool on);
@@ -67,6 +77,22 @@ private:
     QPointer<SourceCodeEdit> m_Original;
     QTimer *m_StructureTimer = nullptr;
     QWidget *m_Map = nullptr;
+    class QToolButton *m_Sticky = nullptr;
+    int m_StickyRow = -1;
+    bool m_ShowSticky = true;
+    QMap<int, QList<SearchMatch>> m_SearchHits;
+    QList<QTextCursor> m_SelectionHistory;
+    QMap<int, QString> m_Messages;
+    QMap<int, QString> m_Methods;
+    QSet<int> m_ChangedRows;
+    QStringList m_SavedLines;
+    void markChanges();
+    void resetChanges();
+    int m_WheelPixels = 0;
+    int m_ScrollOffset = 0;
+    void scrollToPixel(int pixel);
+    class QVariantAnimation *m_Scroll = nullptr;
+    bool m_Reduced = false;
     bool m_Guides = true;
     bool m_ApplyingFolds = false;
     QMap<int, int> m_Folds;

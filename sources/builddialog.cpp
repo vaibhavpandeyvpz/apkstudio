@@ -13,9 +13,12 @@
 #include <QPushButton>
 #include <QSettings>
 
-BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *parent, bool deploy)
+BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *parent, BuildMode mode)
     : QDialog(parent), m_Major(apktoolMajor)
 {
+    const bool deploy = mode == BuildMode::Deploy;
+    const bool sign = mode == BuildMode::Sign;
+    const bool configure = mode == BuildMode::Configure;
     setWindowTitle(tr("Build %1").arg(QDir(folder).dirName()));
     setMinimumWidth(540);
     auto form = new QFormLayout(this);
@@ -44,8 +47,8 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
     if (!m_Debug->isEnabled()) {
         m_Debug->setToolTip(tr("Detect the Apktool version in Settings before using this option."));
     }
-    if (deploy) {
-        setWindowTitle(tr("Build, sign and install"));
+    if (deploy || sign) {
+        setWindowTitle(deploy ? tr("Build, sign and install") : tr("Build and sign"));
         const auto key = QSettings().value("signing_keystore").toString();
         auto signing = new QLabel(key.isEmpty() ? tr("Default debug key") : QDir::toNativeSeparators(key), this);
         signing->setTextFormat(Qt::PlainText);
@@ -53,17 +56,20 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
         form->addRow(tr("Signing key"), signing);
     }
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
-    auto build = buttons->addButton(deploy ? tr("Choose device...") : tr("Build"), QDialogButtonBox::AcceptRole);
+    auto build = buttons->addButton(configure ? tr("Save settings") : deploy ? tr("Choose device...") :
+                                    sign ? tr("Build and sign") : tr("Build"), QDialogButtonBox::AcceptRole);
     build->setDefault(true);
-    if (!deploy) {
+    if (configure) setWindowTitle(tr("Build settings"));
+    {
         auto path = new QLabel(this);
         path->setTextFormat(Qt::PlainText);
         path->setTextInteractionFlags(Qt::TextSelectableByMouse);
         path->setWordWrap(true);
         form->addRow(tr("Output APK"), path);
-        const auto refresh = [this, path, build, folder] {
+        const auto refresh = [this, path, build, folder, signedBuild = deploy || sign] {
             QString error;
-            const auto output = ApkRecompileWorker::outputPath(folder, arguments(), error);
+            const auto output = signedBuild ? ApkRecompileWorker::signedOutputPath(folder, arguments(), error)
+                                            : ApkRecompileWorker::outputPath(folder, arguments(), error);
             path->setText(error.isEmpty() ? QDir::toNativeSeparators(output) : error);
             build->setEnabled(error.isEmpty());
         };
@@ -74,6 +80,10 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
     connect(buttons, &QDialogButtonBox::accepted, this, [this, folder] {
         auto last = QSettings().value("project_build_presets").toMap();
         last.insert(folder, m_Presets->currentText());
+        auto configs = QSettings().value("build_choices").toMap();
+        configs.insert(folder, QVariantMap{{"force", m_Force->isChecked()}, {"debug", m_Debug->isChecked()},
+                       {"no_crunch", m_NoCrunch->isChecked()}, {"extra", m_Extra->text()}});
+        QSettings().setValue("build_choices", configs);
         QSettings().setValue("project_build_presets", last);
         accept();
     });
@@ -83,7 +93,19 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
     const auto name = QSettings().value("project_build_presets").toMap().value(folder).toString();
     m_Presets->setCurrentIndex(qMax(0, m_Presets->findText(name)));
     loadPreset(m_Presets->currentIndex());
+    const auto choices = QSettings().value("build_choices").toMap().value(folder).toMap();
+    if (!choices.isEmpty() && m_Presets->findText(name) >= 0) {
+        m_Force->setChecked(choices.value("force").toBool());
+        m_Debug->setChecked(choices.value("debug").toBool());
+        m_NoCrunch->setChecked(choices.value("no_crunch").toBool());
+        m_Extra->setText(choices.value("extra").toString());
+    }
     connect(m_Presets, &QComboBox::currentIndexChanged, this, &BuildDialog::loadPreset);
+    if (mode == BuildMode::Clean) {
+        setWindowTitle(tr("Clean and rebuild"));
+        m_Presets->setCurrentIndex(1);
+        m_Force->setChecked(true);
+    }
 }
 
 void BuildDialog::loadPreset(int index)

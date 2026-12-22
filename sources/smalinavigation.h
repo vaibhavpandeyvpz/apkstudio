@@ -57,6 +57,7 @@ struct CallGraph {
 struct Diagnostic {
     SearchMatch location;
     QString message;
+    enum Fix { None, EndMethod, RemoveDirective } fix = None;
 };
 
 struct Analysis {

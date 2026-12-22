@@ -2,9 +2,8 @@
 #include <QDebug>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QMessageBox>
-#include "tooltask.h"
 #include <QTimer>
+#include <QSettings>
 #include <QPushButton>
 #include <QThread>
 #include <QVBoxLayout>
@@ -32,10 +31,25 @@ DeviceSelectionDialog::DeviceSelectionDialog(QWidget *parent)
     m_DeviceTree->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_DeviceTree->header()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     layout->addWidget(m_DeviceTree);
+    layout->addWidget(m_Status = new QLabel);
+    m_Status->setTextFormat(Qt::PlainText);
+    m_Status->setWordWrap(true);
+    connect(this, &QDialog::finished, &m_Query, &QFutureWatcherBase::cancel);
+    connect(&m_Query, &QFutureWatcherBase::finished, this, [this] {
+        m_RefreshButton->setEnabled(true);
+        if (m_Query.isCanceled()) return;
+        const auto result = m_Query.result();
+        m_Devices = result.devices;
+        populateDeviceList(m_Devices);
+        m_Status->setText(!result.error.isEmpty() ? result.error : m_Devices.isEmpty()
+            ? tr("Connect a device with USB debugging enabled, then select Refresh.")
+            : tr("Choose a connected and authorized device."));
+    });
 
     // Create buttons in order: Refresh, Install, Cancel
     m_RefreshButton = new QPushButton(tr("Refresh"), this);
     m_InstallButton = new QPushButton(tr("Install"), this);
+    connect(this, &QDialog::accepted, this, [this] { QSettings().setValue("last_device", selectedDeviceSerial()); });
     auto cancelButton = new QPushButton(tr("Cancel"), this);
     
     m_InstallButton->setDefault(true);
@@ -75,51 +89,10 @@ void DeviceSelectionDialog::refreshDevices()
     m_DeviceTree->clear();
     m_Devices.clear();
     m_RefreshButton->setEnabled(false);
-    QList<DeviceInfo> devices;
-    QString error;
-    const auto result = ToolTask::run(this, tr("Loading devices"), [&](const ToolTask::Progress &) {
-        DeviceListWorker worker;
-        connect(&worker, &DeviceListWorker::devicesListed, &worker, [&](const QList<DeviceInfo> &list) { devices = list; });
-        connect(&worker, &DeviceListWorker::error, &worker, [&](const QString &message) { error = message; });
-        worker.listDevices();
-        return error.isEmpty();
-    });
-    m_RefreshButton->setEnabled(true);
-    if (result == ToolTask::Succeeded) {
-        handleDevicesListed(devices);
-    } else if (result == ToolTask::Failed) {
-        handleDeviceListError(error);
-    }
-}
-
-void DeviceSelectionDialog::handleDevicesListed(const QList<DeviceInfo> &devices)
-{
-    m_Devices = devices;
-    
-    if (m_Devices.isEmpty()) {
-        QMessageBox::information(this, tr("No devices"), tr("No devices found. Please connect a device and enable USB debugging."));
-        return;
-    }
-    
-    // Only allow installation if at least one device is in "device" status
-    bool hasInstallableDevice = false;
-    for (const DeviceInfo &device : m_Devices) {
-        if (device.status == "device") {
-            hasInstallableDevice = true;
-            break;
-        }
-    }
-    
-    if (!hasInstallableDevice) {
-        QMessageBox::information(this, tr("No installable devices"), tr("No devices are in a state that allows installation. Please ensure at least one device is connected and authorized."));
-    }
-
-    populateDeviceList(m_Devices);
-}
-
-void DeviceSelectionDialog::handleDeviceListError(const QString &message)
-{
-    QMessageBox::warning(this, tr("Error"), message);
+    m_InstallButton->setEnabled(false);
+    m_Status->setText(tr("Looking for connected devices…"));
+    m_Query.cancel();
+    m_Query.setFuture(DeviceListWorker::query(true));
 }
 
 void DeviceSelectionDialog::populateDeviceList(const QList<DeviceInfo> &devices)
@@ -135,7 +108,15 @@ void DeviceSelectionDialog::populateDeviceList(const QList<DeviceInfo> &devices)
     }
     
     if (m_DeviceTree->topLevelItemCount() > 0) {
-        m_DeviceTree->setCurrentItem(m_DeviceTree->topLevelItem(0));
+        auto target = m_DeviceTree->topLevelItem(0);
+        const auto preferred = QSettings().value("last_device").toString();
+        for (int i = 0; i < m_DeviceTree->topLevelItemCount(); ++i) {
+            auto item = m_DeviceTree->topLevelItem(i);
+            if (m_Devices.at(i).status != "device") continue;
+            target = item;
+            if (item->text(0) == preferred || preferred.isEmpty()) break;
+        }
+        m_DeviceTree->setCurrentItem(target);
     }
     
     updateInstallButtonState();

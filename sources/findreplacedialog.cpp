@@ -1,68 +1,76 @@
-#include <QFormLayout>
-#include <QGroupBox>
-#include <QMainWindow>
-#include <QPushButton>
-#include <QRegularExpression>
-#include <QVBoxLayout>
 #include "findreplacedialog.h"
 #include "searchpattern.h"
+#include "studio.h"
+#include <QPushButton>
+#include <QShortcut>
+#include <QToolButton>
+#include <QVBoxLayout>
 
-FindReplaceDialog::FindReplaceDialog(const bool replace, QWidget *parent)
-    : QDialog(parent), m_Edit(nullptr)
+FindReplaceDialog::FindReplaceDialog(bool replace, QWidget *parent)
+    : QDialog(parent)
 {
+    if (parent) setWindowFlags(Qt::Widget);
     auto layout = new QVBoxLayout(this);
-    layout->addLayout(buildForm(replace));
-    layout->addWidget(buildButtonBox(replace));
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(10);
-    setMinimumSize(420, 192);
-    setWindowTitle(tr(replace ? "Find & Replace" : "Find"));
-    m_EditFind->setFocus();
-    m_RadioDown->setChecked(true);
-}
-
-QWidget *FindReplaceDialog::buildButtonBox(const bool replace)
-{
+    layout->setContentsMargins(8, 4, 8, 4);
+    auto line = new QHBoxLayout;
+    m_EditFind = new QLineEdit(this);
+    m_EditFind->setPlaceholderText(tr("Find in file"));
+    m_EditFind->setAccessibleName(tr("Find in file"));
+    m_EditFind->setClearButtonEnabled(true);
+    m_EditFind->addAction(Studio::icon("search"), QLineEdit::LeadingPosition);
+    line->addWidget(m_EditFind, 1);
+    if (replace) {
+        m_EditReplacement = new QLineEdit(this);
+        m_EditReplacement->setPlaceholderText(tr("Replace with"));
+        m_EditReplacement->setAccessibleName(tr("Replace with"));
+        line->addWidget(m_EditReplacement, 1);
+    }
     m_Buttons = new QDialogButtonBox(this);
-    auto find = m_Buttons->addButton(tr("Find"), QDialogButtonBox::AcceptRole);
-    find->setDefault(true);
-    connect(find, &QPushButton::clicked, this, &FindReplaceDialog::handleFind);
+    auto button = [this](const QString &label, auto handler) {
+        auto b = m_Buttons->addButton(label, QDialogButtonBox::ActionRole);
+        b->setAutoDefault(false);
+        connect(b, &QPushButton::clicked, this, handler);
+    };
+    button(tr("↑"), [this] { m_Backwards = true; handleFind(); m_Backwards = false; });
+    button(tr("↓"), &FindReplaceDialog::handleFind);
+    const auto arrows = m_Buttons->buttons();
+    arrows.first()->setAccessibleName(tr("Previous match"));
+    arrows.last()->setAccessibleName(tr("Next match"));
     if (replace) {
-        auto replaceb = m_Buttons->addButton(tr("Replace"), QDialogButtonBox::ActionRole);
-        auto replaceall = m_Buttons->addButton(tr("Replace all"), QDialogButtonBox::ActionRole);
-        connect(replaceb, &QPushButton::clicked, this, &FindReplaceDialog::handleReplace);
-        connect(replaceall, &QPushButton::clicked, this, &FindReplaceDialog::handleReplaceAll);
+        button(tr("Replace"), &FindReplaceDialog::handleReplace);
+        button(tr("All"), &FindReplaceDialog::handleReplaceAll);
+        connect(m_EditReplacement, &QLineEdit::returnPressed, this, &FindReplaceDialog::handleReplace);
     }
-    return m_Buttons;
+    connect(m_EditFind, &QLineEdit::returnPressed, this, &FindReplaceDialog::handleFind);
+    line->addWidget(m_Buttons);
+    auto close = new QToolButton(this);
+    close->setIcon(Studio::icon("close"));
+    close->setToolTip(tr("Close (Esc)"));
+    line->addWidget(close);
+    connect(close, &QToolButton::clicked, this, &QDialog::reject);
+    layout->addLayout(line);
+    auto flags = new QHBoxLayout;
+    flags->addWidget(m_CheckCase = new QCheckBox(tr("Match case"), this));
+    flags->addWidget(m_CheckWhole = new QCheckBox(tr("Whole words"), this));
+    flags->addWidget(m_CheckRegexp = new QCheckBox(tr("Regular expression"), this));
+    m_CheckRegexp->setObjectName("RegularExpression");
+    flags->addWidget(m_LabelMessage = new QLabel(this), 1);
+    m_LabelMessage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    layout->addLayout(flags);
+    auto esc = new QShortcut(Qt::Key_Escape, this);
+    esc->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(esc, &QShortcut::activated, this, &QDialog::reject);
+    connect(this, &QDialog::finished, this, [this] { if (m_Edit) m_Edit->setFocus(); });
 }
 
-QLayout *FindReplaceDialog::buildForm(const bool replace)
+void FindReplaceDialog::focusQuery()
 {
-    auto directions = new QGroupBox(tr("Direction"), this);
-    auto flags = new QGroupBox(tr("Options"), this);
-    auto directionsl = new QVBoxLayout(directions);
-    auto flagsl = new QVBoxLayout(flags);
-    auto form = new QFormLayout;
-    directionsl->addWidget(new QRadioButton(tr("Up"), this));
-    directionsl->addWidget(m_RadioDown = new QRadioButton(tr("Down"), this));
-    flagsl->addWidget(m_CheckCase = new QCheckBox(tr("Match case"), this));
-    flagsl->addWidget(m_CheckWhole = new QCheckBox(tr("Whole words"), this));
-    flagsl->addWidget(m_CheckRegexp = new QCheckBox(tr("Regular expression"), this));
-    m_CheckRegexp->setObjectName("RegularExpression");
-    form->addRow(tr("Find"), m_EditFind = new QLineEdit(this));
-    if (replace) {
-        form->addRow(tr("Replace"), m_EditReplacement = new QLineEdit(this));
+    if (m_Edit && m_Edit->textCursor().hasSelection()) {
+        auto text = m_Edit->textCursor().selectedText();
+        if (!text.contains(QChar::ParagraphSeparator)) m_EditFind->setText(text);
     }
-    auto options = new QHBoxLayout;
-    options->addWidget(directions);
-    options->addWidget(flags);
-    auto layout = new QVBoxLayout;
-    layout->addLayout(form);
-    layout->addLayout(options);
-    layout->addWidget(m_LabelMessage = new QLabel(tr("Ready"), this));
-    m_LabelMessage->setAlignment(Qt::AlignTop | Qt::AlignRight);
-    m_LabelMessage->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    return layout;
+    m_EditFind->setFocus();
+    m_EditFind->selectAll();
 }
 
 bool FindReplaceDialog::searchPattern(QRegularExpression &pattern)
@@ -89,7 +97,7 @@ void FindReplaceDialog::handleFind()
         return;
     }
     auto cursor = m_Edit->textCursor();
-    const bool down = m_RadioDown->isChecked();
+    const bool down = !m_Backwards;
     const QString text = m_Edit->toPlainText();
     auto matches = pattern.globalMatch(text, down ? cursor.selectionEnd() : 0);
     QRegularExpressionMatch target;
@@ -127,7 +135,7 @@ void FindReplaceDialog::handleReplace()
     if (cursor.hasSelection() && match.hasMatch() && match.capturedStart() == start
             && match.capturedEnd() == cursor.selectionEnd()) {
         cursor.insertText(m_EditReplacement->text());
-        if (!m_RadioDown->isChecked()) {
+        if (m_Backwards) {
             cursor.setPosition(start);
         }
         m_Edit->setTextCursor(cursor);

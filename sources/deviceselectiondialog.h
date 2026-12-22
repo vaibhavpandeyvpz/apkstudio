@@ -3,6 +3,8 @@
 
 #include <QDialog>
 #include <QList>
+#include <QFutureWatcher>
+#include <QLabel>
 #include <QPushButton>
 #include <QString>
 #include <QTreeWidget>
@@ -16,6 +18,8 @@ public:
     QString selectedDeviceSerial() const;
     void refreshDevices();
 private:
+    QFutureWatcher<DeviceListWorker::Result> m_Query;
+    QLabel *m_Status;
     QTreeWidget *m_DeviceTree;
     QPushButton *m_InstallButton;
     QPushButton *m_RefreshButton;
@@ -23,9 +27,6 @@ private:
     void populateDeviceList(const QList<DeviceInfo> &devices);
     void updateInstallButtonState();
     QString translateStatus(const QString &status) const;
-private slots:
-    void handleDevicesListed(const QList<DeviceInfo> &devices);
-    void handleDeviceListError(const QString &message);
 };
 
 #endif // DEVICESELECTIONDIALOG_H

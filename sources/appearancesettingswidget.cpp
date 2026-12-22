@@ -23,6 +23,9 @@ QLayout *AppearanceSettingsWidget::buildForm()
     m_RadioThemeDark->setIcon(Studio::icon("dark_mode"));
     themes->addStretch();
     layout->addRow(tr("Theme"), themes);
+    layout->addRow(tr("Interface density"), m_Density = new QComboBox(this));
+    m_Density->addItems({tr("Comfortable"), tr("Compact")});
+    layout->addRow(QString(), m_ReduceMotion = new QCheckBox(tr("Reduce motion"), this));
     layout->addRow(tr("Editor font"), m_ComboEditorFont = new QFontComboBox(this));
     layout->addRow(tr("Font size"), m_SpinEditorFontSize = new QSpinBox(this));
     m_SpinEditorFontSize->setMinimum(8);
@@ -30,6 +33,8 @@ QLayout *AppearanceSettingsWidget::buildForm()
     m_SpinEditorFontSize->setSuffix(tr(" pt"));
     layout->addRow(QString(), m_CheckShowWhitespaces = new QCheckBox(tr("Show spaces and tabs"), this));
     QSettings settings;
+    m_Density->setCurrentIndex(settings.value("compact", false).toBool() ? 1 : 0);
+    m_ReduceMotion->setChecked(settings.value("reduce_motion", false).toBool());
     const bool dark = settings.value("dark_theme", Studio::dark()).toBool();
     if (dark) {
         m_RadioThemeDark->setChecked(true);
@@ -45,6 +50,8 @@ QLayout *AppearanceSettingsWidget::buildForm()
 void AppearanceSettingsWidget::save()
 {
     QSettings settings;
+    settings.setValue("compact", m_Density->currentIndex() == 1);
+    settings.setValue("reduce_motion", m_ReduceMotion->isChecked());
     settings.setValue("dark_theme", m_RadioThemeDark->isChecked());
     settings.setValue("editor_font", m_ComboEditorFont->currentText());
     settings.setValue("editor_font_size", m_SpinEditorFontSize->value());

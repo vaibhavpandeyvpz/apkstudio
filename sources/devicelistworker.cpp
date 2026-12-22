@@ -3,60 +3,46 @@
 #include "devicelistworker.h"
 #include "processutils.h"
 
-DeviceListWorker::DeviceListWorker(QObject *parent)
-    : QObject(parent)
+#include <QPromise>
+#include <QThreadPool>
+
+QFuture<DeviceListWorker::Result> DeviceListWorker::query(bool details)
 {
-}
-
-void DeviceListWorker::listDevices()
-{
-    emit started();
-    
-    const QString adb = ProcessUtils::adbExe();
-    if (adb.isEmpty()) {
-        emit error(tr("ADB not found. Please configure it in Settings."));
-        emit finished();
-        return;
-    }
-
-    // Get device list with details
-    ProcessResult result = ProcessUtils::runCommand(adb, QStringList() << "devices" << "-l");
-    if (result.code != 0) {
-        emit error(tr("Failed to query devices: %1").arg(result.error.join("\n")));
-        emit finished();
-        return;
-    }
-
-    QList<DeviceInfo> devices;
-    
-    // Parse device list
-    bool foundHeader = false;
-    for (const QString &line : result.output) {
-        QString trimmed = line.trimmed();
-        if (trimmed.isEmpty()) {
-            continue;
-        }
-        if (!foundHeader) {
-            if (trimmed.startsWith("List of devices")) {
-                foundHeader = true;
+    QPromise<Result> task;
+    task.start();
+    auto future = task.future();
+    const auto adb = ProcessUtils::adbExe();
+    QThreadPool::globalInstance()->start([adb, details, task = std::move(task)]() mutable {
+        Result result;
+        if (adb.isEmpty()) {
+            result.error = tr("Configure ADB in Settings → Binaries.");
+        } else {
+            const auto process = ProcessUtils::runCommand(adb, {"devices", "-l"});
+            if (process.code != 0) {
+                result.error = tr("Could not list devices. Check ADB in Settings.");
+            } else {
+                bool header = false;
+                for (const auto &line : process.output) {
+                    if (task.isCanceled()) break;
+                    if (!header) {
+                        header = line.trimmed().startsWith("List of devices");
+                        continue;
+                    }
+                    auto device = parseDeviceLine(line.trimmed());
+                    if (device.serial.isEmpty()) continue;
+                    if (details && device.status == "device") {
+                        if (device.model.isEmpty()) device.model = getDeviceProperty(device.serial, "ro.product.model");
+                        if (!task.isCanceled()) device.androidSdkVersion = getDeviceProperty(device.serial, "ro.build.version.sdk");
+                        if (!task.isCanceled()) device.androidVersion = getDeviceProperty(device.serial, "ro.build.version.release");
+                    }
+                    result.devices.append(device);
+                }
             }
-            continue;
         }
-        
-        DeviceInfo device = parseDeviceLine(trimmed);
-        if (!device.serial.isEmpty()) {
-            // Get additional device properties if not already found
-            if (device.model.isEmpty()) {
-                device.model = getDeviceProperty(device.serial, "ro.product.model");
-            }
-            device.androidSdkVersion = getDeviceProperty(device.serial, "ro.build.version.sdk");
-            device.androidVersion = getDeviceProperty(device.serial, "ro.build.version.release");
-            devices.append(device);
-        }
-    }
-
-    emit devicesListed(devices);
-    emit finished();
+        if (!task.isCanceled()) task.addResult(std::move(result));
+        task.finish();
+    });
+    return future;
 }
 
 DeviceInfo DeviceListWorker::parseDeviceLine(const QString &line)

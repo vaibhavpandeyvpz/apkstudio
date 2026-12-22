@@ -21,9 +21,13 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTabWidget>
+#include <QTabBar>
+#include <QScrollBar>
+#include <QStyleOptionToolButton>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QWheelEvent>
 #include "apkdecompiledialog.h"
 #include "smalinavigationdialog.h"
 #include "findinfilesdialog.h"
@@ -112,7 +116,7 @@ private slots:
                 action->trigger();
             }
         }
-        QVERIFY(window.findTabWidget(path));
+        QTRY_VERIFY(window.findTabWidget(path));
     }
 
     void smaliEditing()
@@ -440,6 +444,32 @@ private slots:
         QCOMPARE(dialog.selectedMatch().lineNumber, 4);
     }
 
+    void signedBuildOptions()
+    {
+        QTemporaryDir project;
+        QVERIFY(QDir(project.path()).mkdir("dist"));
+        const auto base = QDir(project.path()).dirName() + "-signed";
+        writeFile(project.filePath("dist/" + base + ".apk"), "previous");
+        BuildDialog dialog(project.path(), 3, nullptr, BuildMode::Sign);
+        auto buttons = dialog.findChild<QDialogButtonBox *>();
+        auto confirm = buttons->buttons().first();
+        for (auto button : buttons->buttons()) {
+            if (buttons->buttonRole(button) == QDialogButtonBox::AcceptRole) confirm = button;
+        }
+        QCOMPARE(confirm->text(), "Build and sign");
+        QVERIFY(confirm->isEnabled());
+        bool preview = false;
+        for (auto label : dialog.findChildren<QLabel *>()) {
+            if (label->text().endsWith(base + "-2.apk")) preview = true;
+        }
+        QVERIFY(preview);
+        auto extra = dialog.findChild<QLineEdit *>();
+        extra->setText("--output out.apk");
+        QVERIFY(!confirm->isEnabled());
+        extra->clear();
+        QVERIFY(confirm->isEnabled());
+    }
+
     void buildPresetsAndSettings()
     {
         const auto folder = temp.filePath("project");
@@ -666,6 +696,13 @@ private slots:
                 dialog->reject();
             }
         });
+        invoke("Peek definition");
+        QTRY_VERIFY(window.findChild<QWidget *>("PeekDefinition"));
+        auto peek = window.findChild<QWidget *>("PeekDefinition");
+        QVERIFY(peek);
+        QVERIFY(peek->findChild<QPlainTextEdit *>()->toPlainText().contains("foo()V"));
+        QVERIFY(!window.findTabWidget(target));
+        peek->close();
         invoke("Go to definition");
         auto definition = qobject_cast<SourceCodeEdit *>(window.findTabWidget(target));
         QVERIFY(definition);
@@ -853,7 +890,10 @@ private slots:
         editor->setPlainText("<bad>");
         QTRY_COMPARE(tree->headerItem()->text(0), "Problems (1)");
         QCOMPARE(tree->topLevelItem(0)->text(1), "test.xml");
+        problems->hide();
         editor->setPlainText("<ok/>");
+        QTRY_VERIFY(problems->toggleViewAction()->toolTip().contains("(0)"));
+        problems->show();
         QTRY_COMPARE(tree->headerItem()->text(0), "Problems (0)");
     }
 
@@ -878,16 +918,19 @@ private slots:
         fields.first()->setText("example");
         fields.last()->setText("changed");
         QVERIFY(QMetaObject::invokeMethod(&search, "handleSearch"));
-        auto list = search.findChild<QListWidget *>();
-        QCOMPARE(list->count(), 6);
-        list->setCurrentRow(1);
+        auto view = search.findChild<QTreeView *>();
+        auto model = view->model();
+        QTRY_COMPARE(model->rowCount(), 2);
+        const auto first = model->index(0, 0);
+        QCOMPARE(model->rowCount(first), 2);
+        view->setCurrentIndex(model->index(0, 0, first));
         auto preview = search.findChild<QTextEdit *>();
         QVERIFY(preview->toPlainText().contains("changed changed"));
-        list->item(2)->setCheckState(Qt::Unchecked);
+        model->setData(model->index(1, 0, first), Qt::Unchecked, Qt::CheckStateRole);
         QVERIFY(preview->toPlainText().contains("changed example"));
-        QCOMPARE(list->item(0)->checkState(), Qt::PartiallyChecked);
-        list->item(0)->setCheckState(Qt::Checked);
-        list->item(4)->setCheckState(Qt::Unchecked);
+        QCOMPARE(first.data(Qt::CheckStateRole).toInt(), int(Qt::PartiallyChecked));
+        model->setData(first, Qt::Checked, Qt::CheckStateRole);
+        model->setData(model->index(0, 0, model->index(1, 0)), Qt::Unchecked, Qt::CheckStateRole);
         answer(QMessageBox::Yes);
         for (auto button : search.findChildren<QPushButton *>()) {
             if (button->text() == "Replace checked") {
@@ -1019,9 +1062,11 @@ private slots:
             }
         }
         QVERIFY(QMetaObject::invokeMethod(&dialog, "handleSearch"));
-        auto results = dialog.findChild<QListWidget *>();
-        QCOMPARE(results->count(), 3); // One file header and two matches
-        emit results->itemClicked(results->item(2));
+        auto results = dialog.findChild<QTreeView *>();
+        auto model = results->model();
+        QTRY_COMPARE(model->rowCount(), 1);
+        QCOMPARE(model->rowCount(model->index(0, 0)), 2);
+        emit results->activated(model->index(1, 0, model->index(0, 0)));
         auto editor = qobject_cast<SourceCodeEdit *>(window.findTabWidget(path));
         QVERIFY(editor);
         QCOMPARE(editor->textCursor().selectedText(), "FOO");
@@ -1139,9 +1184,11 @@ private slots:
         QVERIFY(dialog);
         dialog->findChild<QLineEdit *>()->setText("match");
         QVERIFY(QMetaObject::invokeMethod(dialog, "handleSearch"));
-        auto results = dialog->findChild<QListWidget *>();
-        QCOMPARE(results->count(), 2);
-        QVERIFY(results->item(0)->text().startsWith("one.txt"));
+        auto model = dialog->findChild<QTreeView *>()->model();
+        QTRY_COMPARE(model->rowCount(), 1);
+        auto group = model->index(0, 0);
+        QCOMPARE(model->rowCount(group), 1);
+        QVERIFY(group.data().toString().startsWith("one.txt"));
     }
 
     void fileTypesAndSaveAll()
@@ -1224,7 +1271,7 @@ private slots:
         auto src = tree->topLevelItem(0)->child(0);
         QVERIFY(!src->isExpanded());
         filter->setText("Main");
-        QVERIFY(src->isExpanded());
+        QTRY_VERIFY(src->isExpanded());
         filter->clear();
         QVERIFY(!src->isExpanded());
         filter->setText("apktool");
@@ -1256,6 +1303,19 @@ private slots:
         QVERIFY(filter->text().isEmpty());
         QCOMPARE(tree->currentItem()->text(0), QString("Main.smali"));
         QVERIFY(src->isExpanded());
+        choose("src");
+        picker->click();
+        QCOMPARE(tree->currentItem(), src);
+        choose(":1");
+        picker->click();
+        QCOMPARE(qobject_cast<SourceCodeEdit *>(window.findTabWidget(path))->textCursor().blockNumber(), 0);
+        auto crumb = window.findChild<QWidget *>("Breadcrumb");
+        QVERIFY(crumb);
+        for (auto segment : crumb->findChildren<QToolButton *>()) {
+            if (segment->toolTip() == "Reveal " + QDir::toNativeSeparators(project.path()) + " in project"
+                    && segment->isVisible()) segment->click();
+        }
+        QCOMPARE(tree->currentItem(), tree->topLevelItem(0));
     }
 
     void liveAppearanceKeepsEdits()
@@ -1269,7 +1329,7 @@ private slots:
         QVERIFY(editor && tabs);
         editor->insertPlainText(" ");
         const int pos = editor->textCursor().position();
-        QVERIFY(tabs->tabText(0).endsWith('*'));
+        QVERIFY(tabs->tabText(0).endsWith("●"));
         const auto icon = tabs->tabIcon(0);
         QVERIFY(!icon.pixmap(20).isNull());
         const bool dark = Studio::dark();
@@ -1286,6 +1346,220 @@ private slots:
         QCOMPARE(editor->toPlainText(), QString("<root/>"));
         QCOMPARE(tabs->tabText(0), QString("theme.xml"));
         Studio::applyTheme(dark);
+    }
+
+    void previewAndHistory()
+    {
+        QTemporaryDir project;
+        const auto first = project.filePath("a.txt");
+        const auto second = project.filePath("b.txt");
+        writeFile(first, "first");
+        writeFile(second, "second");
+        MainWindow window({});
+        window.show();
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, project.path())));
+        auto tree = window.findChild<QDockWidget *>("ProjectsDock")->findChild<QTreeWidget *>();
+        auto tabs = window.findChild<QTabWidget *>("Editors");
+        auto root = tree->topLevelItem(0);
+        emit tree->itemClicked(root->child(0), 0);
+        QVERIFY(tabs->tabText(0).contains("Preview"));
+        emit tree->itemClicked(root->child(1), 0);
+        QCOMPARE(tabs->count(), 1);
+        QVERIFY(!window.findTabWidget(first));
+        auto editor = qobject_cast<SourceCodeEdit *>(window.findTabWidget(second));
+        QVERIFY(editor);
+        editor->insertPlainText("x");
+        QVERIFY(!tabs->tabText(0).contains("Preview"));
+        emit tree->itemClicked(root->child(0), 0);
+        QCOMPARE(tabs->count(), 2);
+        window.openFile(first);
+        QVERIFY(!tabs->tabText(1).contains("Preview"));
+        window.openFile(second);
+        const auto invoke = [&window](const QString &name) {
+            for (auto action : window.findChildren<QAction *>()) {
+                if (action->text() == name && action->isEnabled()) {
+                    action->trigger();
+                    return true;
+                }
+            }
+            return false;
+        };
+        QVERIFY(invoke("Go back"));
+        QCOMPARE(tabs->currentWidget(), window.findTabWidget(first));
+        QVERIFY(invoke("Go forward"));
+        QCOMPARE(tabs->currentWidget(), editor);
+        QTest::mouseClick(tabs->tabBar(), Qt::MiddleButton, {}, tabs->tabBar()->tabRect(1).center());
+        QCOMPARE(tabs->count(), 1);
+        QVERIFY(invoke("Reopen closed tab"));
+        QCOMPARE(tabs->count(), 2);
+        QVERIFY(invoke("Focus mode"));
+        QVERIFY(tree->isHidden() || !tree->isVisible());
+        QVERIFY(invoke("Focus mode"));
+        QTRY_VERIFY(tree->isVisible());
+    }
+
+    void restoreNestedWorkspace()
+    {
+        QTemporaryDir project;
+        QVERIFY(QDir(project.path()).mkpath("src/sub"));
+        const auto path = project.filePath("src/sub/Test.smali");
+        writeFile(path, ".class LTest;\n.method static run()V\n.locals 0\nreturn-void\n.end method\n");
+        {
+            MainWindow w({});
+            w.show();
+            QVERIFY(QMetaObject::invokeMethod(&w, "openProject", Q_ARG(QString, project.path())));
+            auto tree = w.findChild<QDockWidget *>("ProjectsDock")->findChild<QTreeWidget *>();
+            auto src = tree->topLevelItem(0)->child(0);
+            QCOMPARE(src->childCount(), 0);
+            src->setExpanded(true);
+            QCOMPARE(src->childCount(), 1);
+            src->child(0)->setExpanded(true);
+            w.openFile(path);
+            auto editor = qobject_cast<SourceCodeEdit *>(w.findTabWidget(path));
+            editor->gotoLine(2);
+            editor->toggleFold();
+            for (auto action : w.findChildren<QAction *>()) {
+                if (action->text() == "Split below") action->trigger();
+            }
+            QVERIFY(w.findChild<SourceCodeEdit *>("SplitEditor"));
+            QVERIFY(w.close());
+        }
+        MainWindow restored({});
+        restored.show();
+        QTRY_VERIFY(restored.findTabWidget(path));
+        auto editor = qobject_cast<SourceCodeEdit *>(restored.findTabWidget(path));
+        QCOMPARE(editor->textCursor().blockNumber(), 1);
+        QVERIFY(!editor->document()->findBlockByNumber(2).isVisible());
+        auto split = restored.findChild<SourceCodeEdit *>("SplitEditor");
+        QVERIFY(split);
+        QCOMPARE(split->document(), editor->document());
+        auto tree = restored.findChild<QDockWidget *>("ProjectsDock")->findChild<QTreeWidget *>();
+        QVERIFY(tree->topLevelItem(0)->child(0)->child(0)->isExpanded());
+    }
+
+    void selectionAndQuickFix()
+    {
+        QTemporaryDir folder;
+        const auto path = folder.filePath("Broken.smali");
+        writeFile(path, ".class LTest;\n.method static run()V\n.locals 0\nreturn-void\n");
+        SourceCodeEdit editor;
+        QVERIFY(editor.open(path));
+        editor.gotoLine(2);
+        QCOMPARE(editor.diagnostics().size(), 1);
+        QTimer::singleShot(0, &editor, [] {
+            auto menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            QVERIFY(menu);
+            menu->setActiveAction(menu->actions().first());
+            QTest::keyClick(menu, Qt::Key_Return);
+        });
+        editor.quickFix();
+        QVERIFY(editor.toPlainText().contains(".end method"));
+        QVERIFY(editor.diagnostics().isEmpty());
+        editor.undo();
+        QVERIFY(!editor.toPlainText().contains(".end method"));
+        editor.setPlainText("name(a + b)");
+        auto c = editor.textCursor();
+        c.setPosition(5);
+        editor.setTextCursor(c);
+        editor.smartSelect(false);
+        QCOMPARE(editor.textCursor().selectedText(), "a");
+        editor.smartSelect(false);
+        QCOMPARE(editor.textCursor().selectedText(), "a + b");
+        editor.smartSelect(true);
+        QCOMPARE(editor.textCursor().selectedText(), "a");
+        editor.zoomEditor(2);
+        editor.zoomEditor(0);
+        QCOMPARE(editor.font().pointSize(), Studio::editorFont().pointSize());
+    }
+
+    void liveSearchAndToolbar()
+    {
+        QTemporaryDir project;
+        const auto path = project.filePath("source.txt");
+        writeFile(project.filePath("apktool.yml"), "version: 3");
+        writeFile(path, QByteArray("obsolete\n").repeated(5000) + "needle");
+        MainWindow window({});
+        window.show();
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, project.path())));
+        auto build = window.findChild<QToolButton *>("BuildButton");
+        auto device = window.findChild<QToolButton *>("DeviceTarget");
+        QVERIFY(device && device->menu() && device->popupMode() == QToolButton::InstantPopup);
+        QVERIFY(build && build->menu() && build->isEnabled());
+        QCOMPARE(build->text(), "Build");
+        QCOMPARE(build->menu()->actions().first()->text(), "Build APK");
+        QVERIFY(!build->icon().isNull());
+        QVERIFY(build->sizeHint().width() >= build->fontMetrics().horizontalAdvance("Build") + 60);
+        QSignalSpy opened(build->menu(), &QMenu::aboutToShow);
+        QSignalSpy triggered(build->defaultAction(), &QAction::triggered);
+        auto clickBuild = [build](int fromRight) {
+            QTimer::singleShot(15, build, [] {
+                if (auto menu = QApplication::activePopupWidget()) menu->close();
+                if (auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) dialog->reject();
+            });
+            QTest::mouseClick(build, Qt::LeftButton, {}, QPoint(build->width() - fromRight, build->height() / 2));
+            QTRY_VERIFY(!build->menu()->isVisible());
+        };
+        clickBuild(14);
+        QCOMPARE(opened.size(), 1);
+        clickBuild(26);
+        QCOMPARE(opened.size(), 2);
+        QCOMPARE(triggered.size(), 0);
+        clickBuild(35);
+        QCOMPARE(triggered.size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(&window, "handleActionFindInFiles"));
+        auto panel = window.findChild<FindInFilesDialog *>();
+        auto query = panel->findChild<QLineEdit *>();
+        query->setText("obsolete");
+        QVERIFY(QMetaObject::invokeMethod(panel, "handleSearch"));
+        query->setText("needle");
+        auto tree = panel->findChild<QTreeView *>();
+        auto model = tree->model();
+        QTRY_COMPARE(model->rowCount(), 1);
+        auto group = model->index(0, 0);
+        QCOMPARE(model->rowCount(group), 1);
+        auto hit = model->index(0, 0, group);
+        QCOMPARE(hit.data(Qt::UserRole).value<SearchMatch>().lineNumber, 5001);
+        tree->setCurrentIndex(hit);
+        auto edit = qobject_cast<SourceCodeEdit *>(window.findTabWidget(path));
+        QVERIFY(edit);
+        QCOMPARE(edit->textCursor().selectedText(), "needle");
+        emit tree->activated(hit);
+        QVERIFY(!window.findChild<QTabWidget *>("Editors")->tabText(0).contains("Preview"));
+    }
+
+    void dragTabToSplit()
+    {
+        QTemporaryDir project;
+        const auto path = project.filePath("editor.txt");
+        writeFile(path, "left and right");
+        MainWindow window({});
+        window.show();
+        window.openFile(path);
+        auto tabs = window.findChild<QTabWidget *>("Editors");
+        auto bar = tabs->tabBar();
+        auto page = tabs->currentWidget();
+        QTRY_VERIFY(page->isVisible());
+        const auto target = bar->mapFromGlobal(page->mapToGlobal(QPoint(12, page->height() / 2)));
+        QTest::mousePress(bar, Qt::LeftButton, {}, bar->tabRect(0).center());
+        QTest::mouseMove(bar, target);
+        QTest::mouseRelease(bar, Qt::LeftButton, {}, target);
+        QTRY_VERIFY(window.findChild<SourceCodeEdit *>("SplitEditor"));
+        auto split = window.findChild<SourceCodeEdit *>("SplitEditor");
+        QCOMPARE(split->document(), qobject_cast<SourceCodeEdit *>(page)->document());
+        QVERIFY(split->mapToGlobal(QPoint()).x() < page->mapToGlobal(QPoint()).x());
+    }
+
+    void pixelScrolling()
+    {
+        SourceCodeEdit edit;
+        edit.setPlainText(QString("text\n").repeated(100));
+        edit.show();
+        const int start = edit.viewport()->geometry().top();
+        for (int amount : {-7, 7}) {
+            QWheelEvent wheel({}, {}, QPoint(0, amount), {}, Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+            QApplication::sendEvent(edit.viewport(), &wheel);
+            QCOMPARE(edit.viewport()->geometry().top(), start + qMin(amount, 0));
+        }
     }
 
     void editorNavigation()

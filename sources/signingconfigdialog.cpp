@@ -9,7 +9,6 @@ SigningConfigDialog::SigningConfigDialog(QWidget *parent)
     layout->addWidget(buildButtonBox());
     layout->setContentsMargins(16, 16, 16, 16);
     layout->setSpacing(10);
-    setAttribute(Qt::WA_DeleteOnClose);
     setMinimumSize(320, 160);
     setWindowTitle(tr("Sign APK"));
 }

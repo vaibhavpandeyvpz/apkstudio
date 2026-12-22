@@ -4,9 +4,13 @@
 #include <QDockWidget>
 #include <QFutureWatcher>
 #include <QTimer>
+#include <QPointer>
+#include <QSet>
 #include <QFileSystemWatcher>
 #include <QSplitter>
+enum class BuildMode;
 class SourceCodeEdit;
+class QPushButton;
 class Terminal;
 #include <QListWidget>
 #include <QToolButton>
@@ -24,6 +28,7 @@ class Terminal;
 #include <QVBoxLayout>
 #include "findreplacedialog.h"
 #include "processutils.h"
+#include "tooltask.h"
 #include "smalinavigation.h"
 
 class MainWindow : public QMainWindow
@@ -47,7 +52,39 @@ protected:
     void dropEvent(QDropEvent *event) override;
 private:
     friend class FindInFilesDialog;
+    QDockWidget *m_DockSearch;
     QDockWidget *m_DockOutline;
+    QPointer<QWidget> m_PreviewTab;
+    QStringList m_ClosedTabs, m_RecentTabs;
+    QSet<QString> m_Pinned;
+    QList<QTextCursor> m_Forward;
+    QAction *m_ActionForward;
+    QWidget *m_InlineArea;
+    QByteArray m_FocusState;
+    bool m_Navigating = false;
+    void travel(bool forward);
+    void remember(const QTextCursor &cursor);
+    void previewFile(const QString &path);
+    void previewMatch(const SearchMatch &match);
+    void updateTab(QWidget *widget);
+    void keepTab(QWidget *widget);
+    void setupTabs();
+    void restoreSession();
+    void saveSession();
+    void toggleFocusMode();
+    QPointer<SourceCodeEdit> m_LastEditor;
+    QTreeWidgetItem *treeItem(const QString &path);
+    void indexProjects();
+    struct ProjectIndex { QStringList files, folders; };
+    QFutureWatcher<ProjectIndex> m_FileIndexJob;
+    ProjectIndex m_Index;
+    QToolButton *m_Breadcrumb;
+    QHBoxLayout *m_PathSegments;
+    void revealFolder(const QString &path);
+    bool eventFilter(QObject *object, QEvent *event) override;
+    QPoint m_TabPress;
+    QPointer<QWidget> m_DragTab;
+
     QDockWidget *m_DockProblems;
     QDockWidget *m_DockTerminal;
     Terminal *m_Terminal;
@@ -55,7 +92,23 @@ private:
     QTreeWidget *m_Problems;
     QLineEdit *m_OutlineFilter;
     QTimer m_ProblemDelay;
-    QFutureWatcher<QList<Smali::Diagnostic>> m_ProblemJob;
+    struct CachedProblems {
+        QByteArray hash;
+        qint64 bytes = -1;
+        qint64 modified = -1;
+        QList<Smali::Diagnostic> diagnostics;
+    };
+    struct ProblemScan {
+        QHash<QString, CachedProblems> byFile;
+        QList<Smali::Diagnostic> issues;
+    };
+    QHash<QString, CachedProblems> m_ProblemCache;
+    QFutureWatcher<ProblemScan> m_ProblemJob;
+    QLabel *m_ProblemBadge = nullptr;
+    QLabel *m_TaskBadge = nullptr;
+    QToolButton *m_RowAction = nullptr;
+    void setupPolish();
+    void applyPreferences();
     QSplitter *m_Splitter;
     SourceCodeEdit *m_Split = nullptr;
     bool m_SplitActive = false;
@@ -67,6 +120,8 @@ private:
     void createPanels();
     void setupEditorActions(QMenu *edit, QMenu *navigate, QMenu *view);
     void refreshOutline();
+    void peekDefinition(SourceCodeEdit *edit);
+    QPointer<QWidget> m_Peek;
     void refreshProblems();
     void scheduleProblems();
     void projectFileActions(QMenu &menu, const QString &path, int type);
@@ -74,6 +129,8 @@ private:
     void refreshProjectFiles(const QString &path);
     QFileSystemWatcher m_FileWatcher;
     QTimer m_DiskDelay;
+    QSet<QString> m_PendingPaths;
+    bool m_CheckAll = false;
     QHash<QString, QByteArray> m_DiskState;
     QHash<QString, QByteArray> m_IgnoredState;
     void watchFile(const QString &path);
@@ -93,7 +150,7 @@ private:
     QAction *m_ActionCopy;
     QAction *m_ActionCut;
     QAction *m_ActionFind;
-    QAction *m_ActionFindInFiles;
+    QAction *m_ActionFindInFiles = nullptr;
     QAction *m_ActionGoto;
     QList<QAction *> m_SmaliActions;
     QAction *m_ActionBack;
@@ -125,12 +182,39 @@ private:
     QAction *m_ActionDeploy;
     QAction *m_ActionLauncher;
     void showLauncher();
+    QFutureWatcher<QList<SearchMatch>> m_LauncherSearch;
+    QMetaObject::Connection m_LauncherReady;
+    QMetaObject::Connection m_NavigationReady;
+    bool waitForOverview(SourceCodeEdit *editor, std::function<void()> ready);
     QString manifestText(const QString &folder);
-    void buildProject(bool deploy);
+    void buildProject(BuildMode mode);
+    void setupBuildTools(QToolBar *top);
+    void setupTasks();
+    void attachNotifications();
+    void signApk(QString path);
+    void installApk(const QString &path);
+    void startTask(const QString &title, const QString &folder, ToolTask::Job job,
+                   std::function<QString(ToolTask::Result)> finish);
+    QThread *m_Task = nullptr;
+    QString m_TaskFolder;
+    QMenu *m_BuildOptions = nullptr;
+    QToolButton *m_ProjectTarget = nullptr;
+    QToolButton *m_DeviceTarget = nullptr;
+    QMenu *m_Notifications = nullptr;
+    QWidget *m_TaskBar = nullptr;
+    QLabel *m_TaskLabel = nullptr;
+    class QProgressBar *m_TaskProgress = nullptr;
+    class QPushButton *m_Stop = nullptr;
+    QWidget *m_OutputActions = nullptr;
+    QPushButton *m_OutputSign = nullptr;
+    QPushButton *m_OutputInstall = nullptr;
+    QString m_OutputPath;
+    QTreeWidget *m_BuildErrors;
+    void collectErrors(const QStringList &lines);
+    void notifyUser(const QString &message, const QString &path = {});
     void refreshBuildOutput(const QString &folder, const QString &output);
     void refreshSignedFile(const QString &apk);
     QTreeWidget *m_ProjectsTree;
-    QLabel *m_Breadcrumb;
     QToolButton *m_StatusCursor;
     QLabel *m_StatusType;
     QLabel *m_StatusMessage;
@@ -146,7 +230,7 @@ private:
     void refreshRecent();
     void revealFile();
     void updateFileLocation(const QString &path);
-    void quickOpen(bool commands);
+    void quickOpen(bool commands, const QString &initial = {});
     void appendConsole(const QString &text, QPalette::ColorRole role = QPalette::Text);
     QMenuBar *buildMenuBar();
     QDockWidget *buildProjectsDock();

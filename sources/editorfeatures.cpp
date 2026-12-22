@@ -39,6 +39,7 @@ void SourceCodeEdit::share(SourceCodeEdit *original)
     m_Original = original;
     m_FilePath = original->filePath();
     setDocument(original->document());
+    setSticky(m_ShowSticky);
     setAccessibleName(tr("Split view of %1").arg(QFileInfo(m_FilePath).fileName()));
     if (original->m_Completer) {
         setupSmali();
@@ -79,6 +80,7 @@ bool SourceCodeEdit::reload()
         }
     }
     document()->setModified(false);
+    resetChanges();
     rebuildStructure();
     gotoLine(qMin(line + 1, blockCount()));
     return true;
@@ -93,6 +95,8 @@ void SourceCodeEdit::rebuildStructure()
     m_Pairs.clear();
     m_Folds.clear();
     m_Outline.clear();
+    m_Methods.clear();
+    markChanges();
     const auto suffix = QFileInfo(m_FilePath).suffix().toLower();
     const bool smali = suffix == "smali";
     const bool xml = suffix == "xml" || suffix == "html" || suffix == "ui" || suffix == "qrc";
@@ -124,6 +128,7 @@ void SourceCodeEdit::rebuildStructure()
                 }
             }
             if (text.startsWith(".class ") || text.startsWith(".method ") || text.startsWith(".field ")) {
+                if (text.startsWith(".method ")) m_Methods.insert(row, text.simplified().section(' ', -1));
                 m_Outline.insert(row, text.section('=', 0, 0).simplified().section(' ', -1));
             }
         } else if (!smali && !xml && !comment && heading.match(text).hasMatch()) {
@@ -257,6 +262,24 @@ void SourceCodeEdit::toggleFold(int line)
     m_Sidebar->update();
 }
 
+QVariantList SourceCodeEdit::foldedRows() const
+{
+    QVariantList rows;
+    for (const auto &c : m_Folded) rows.append(c.blockNumber());
+    return rows;
+}
+
+void SourceCodeEdit::restoreFolds(const QVariantList &rows)
+{
+    m_Folded.clear();
+    for (const auto &row : rows) {
+        const int line = row.toInt();
+        if (m_Folds.contains(line)) m_Folded.append(QTextCursor(document()->findBlockByNumber(line)));
+    }
+    applyFolds();
+    revealCursor();
+}
+
 void SourceCodeEdit::unfoldAll()
 {
     source()->m_Folded.clear();
@@ -371,6 +394,25 @@ void SourceCodeEdit::drawGuides(QPainter &painter)
     const int step = qMax(1, qRound(tabStopDistance()));
     const int space = fontMetrics().horizontalAdvance(' ');
     const int left = qRound(contentOffset().x() + document()->documentMargin());
+    const auto owner = source();
+    const auto &folds = owner->m_Folds;
+    int scopeStart = -1, scopeEnd = -1, scopeColumn = -1;
+    const int caret = textCursor().blockNumber();
+    auto scope = folds.upperBound(caret);
+    while (scope != folds.cbegin()) {
+        --scope;
+        if (scope.value() >= caret) {
+            scopeStart = scope.key();
+            scopeEnd = scope.value();
+            const auto header = document()->findBlockByNumber(scopeStart).text();
+            scopeColumn = 0;
+            for (auto ch : header) {
+                if (!ch.isSpace()) break;
+                scopeColumn += ch == '\t' ? step : space;
+            }
+            break;
+        }
+    }
     auto block = firstVisibleBlock();
     int top = qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
     for (; block.isValid() && top < viewport()->height(); block = block.next()) {
@@ -389,8 +431,29 @@ void SourceCodeEdit::drawGuides(QPainter &painter)
                 width += ch == '\t' ? step - width % step : space;
             }
             for (int x = left; x < left + width && x < viewport()->width(); x += step) {
+                const bool active = block.blockNumber() > scopeStart && block.blockNumber() <= scopeEnd && x == left + scopeColumn;
+                painter.setPen(active ? palette().link().color() : ink);
                 painter.drawLine(x, top, x, bottom);
             }
+        }
+        if (m_SearchHits.contains(block.blockNumber())) {
+            auto color = palette().link().color();
+            color.setAlpha(62);
+            for (const auto &hit : m_SearchHits.value(block.blockNumber())) {
+                if (hit.lineText != block.text()) continue;
+                QTextCursor c(block);
+                c.setPosition(block.position() + hit.matchStart);
+                auto box = cursorRect(c);
+                c.setPosition(c.position() + hit.matchLength);
+                box.setRight(cursorRect(c).left());
+                painter.fillRect(box, color);
+            }
+        }
+        if (m_Messages.contains(block.blockNumber())) {
+            const int x = left + fontMetrics().horizontalAdvance(block.text()) + 24;
+            painter.setPen(Studio::error());
+            painter.drawText(x, bottom - fontMetrics().descent(), fontMetrics().elidedText(
+                m_Messages.value(block.blockNumber()), Qt::ElideRight, qMax(0, viewport()->width() - x - 4)));
         }
         if (block.next().isValid() && !block.next().isVisible()) {
             painter.setPen(palette().link().color());

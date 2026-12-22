@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QToolButton>
 #include <QDir>
 #include <QToolTip>
 #include <QHelpEvent>
@@ -103,9 +104,15 @@ void SourceCodeEdit::handleBlockCountChanged(const int count)
     Q_UNUSED(count)
     const int width = m_Sidebar->sizeHint().width();
     const int mapWidth = m_Map->isHidden() ? 0 : 76;
-    setViewportMargins(width, 0, mapWidth, 0);
-    m_Map->setGeometry(viewport()->geometry().right() + 1, viewport()->y(), mapWidth, viewport()->height());
-    m_Sidebar->setGeometry(0, 0, width, height());
+    const int header = m_Sticky && !m_Sticky->isHidden() ? m_Sticky->fontMetrics().height() + 10 : 0;
+    setViewportMargins(width, header - m_ScrollOffset, mapWidth, 0);
+    if (header) {
+        m_Sticky->setGeometry(0, 0, this->width(), header);
+        m_Sticky->raise();
+        updateSticky();
+    }
+    m_Map->setGeometry(viewport()->geometry().right() + 1, header, mapWidth, viewport()->height() - m_ScrollOffset);
+    m_Sidebar->setGeometry(0, viewport()->y(), width, viewport()->height());
 }
 
 void SourceCodeEdit::handleCursorPositionChanged()
@@ -122,6 +129,7 @@ void SourceCodeEdit::handleCursorPositionChanged()
         selections.append(selection);
     }
     revealCursor();
+    updateSticky();
     decorate(selections);
     selections.append(m_Underlines);
     setExtraSelections(selections);
@@ -141,6 +149,9 @@ void SourceCodeEdit::handleUpdateRequest(const QRect &rect, const int column)
 
 void SourceCodeEdit::handleTextChanged()
 {
+    m_SelectionHistory.clear();
+    m_SearchHits.clear();
+    m_Messages.clear();
     if (m_AnalysisTimer) {
         m_Underlines.clear();
         m_AnalysisTimer->start();
@@ -502,6 +513,7 @@ bool SourceCodeEdit::open(const QString &path)
     }
     setPlainText(QString::fromUtf8(bytes));
     m_FilePath = path;
+    resetChanges();
     rebuildStructure();
     const auto marks = QSettings().value("editor_bookmarks").toMap().value(path).toList();
     for (const auto &mark : marks) {
@@ -521,6 +533,9 @@ bool SourceCodeEdit::open(const QString &path)
 void SourceCodeEdit::applyAppearance()
 {
     setFont(Studio::editorFont());
+    m_ScrollOffset = 0;
+    m_Reduced = QSettings().value("reduce_motion", false).toBool();
+    setSticky(QSettings().value("editor_sticky", true).toBool());
     setTabStopDistance(TAB_STOP_WIDTH * fontMetrics().horizontalAdvance(' '));
     auto options = document()->defaultTextOption();
     options.setFlags(options.flags().setFlag(QTextOption::ShowTabsAndSpaces,
@@ -737,10 +752,12 @@ void SourceCodeEdit::analyzeSmali()
     const auto result = Smali::analyze(m_FilePath, toPlainText(), m_Overview);
     m_LocalCompletions = result.completions;
     m_Diagnostics = result.diagnostics;
+    m_Messages.clear();
     emit diagnosticsChanged();
     m_Underlines.clear();
     for (const auto &problem : m_Diagnostics) {
         const auto &match = problem.location;
+        m_Messages.insert(match.lineNumber - 1, problem.message);
         const auto block = document()->findBlockByNumber(match.lineNumber - 1);
         QTextEdit::ExtraSelection mark;
         mark.cursor = QTextCursor(block);
@@ -782,6 +799,7 @@ bool SourceCodeEdit::save()
     }
     document()->setModified(false);
     persistBookmarks();
+    resetChanges();
     return true;
 }
 
@@ -798,24 +816,6 @@ void SourceCodeEdit::transformText(const bool upper)
         cursor.insertText(after);
         cursor.endEditBlock();
         setTextCursor(cursor);
-    }
-}
-
-void SourceCodeEdit::wheelEvent(QWheelEvent *event)
-{
-    if (event->modifiers() & Qt::ControlModifier) {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-        const int delta = event->angleDelta().y();
-#else
-        const int delta = event->delta();
-#endif
-        if (delta > 0) {
-            zoomIn();
-        } else if (delta < 0) {
-            zoomOut();
-        }
-    } else {
-        QPlainTextEdit::wheelEvent(event);
     }
 }
 
@@ -856,6 +856,9 @@ void SourceCodeSidebarWidget::paintEvent(QPaintEvent *e)
             painter.drawText(box.adjusted(12, 0, -18, 0), Qt::AlignRight | Qt::AlignVCenter, QString::number(i + 1));
             painter.setRenderHint(QPainter::Antialiasing);
             const int y = box.center().y();
+            if (source->m_ChangedRows.contains(i)) {
+                painter.fillRect(width() - 3, box.top(), 3, box.height(), palette().link());
+            }
             if (marks.contains(i)) {
                 painter.fillRect(3, y - 5, 7, 10, palette().link());
             }

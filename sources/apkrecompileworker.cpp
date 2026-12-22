@@ -174,14 +174,46 @@ bool ApkRecompileWorker::deploy(const QString &folder, const QStringList &argume
         error = tr("Choose a connected device.");
         return false;
     }
+    if (!buildSigned(folder, arguments, progress, output, error)) return false;
+    progress(80, tr("Installing on %1...").arg(serial));
+    if (QThread::currentThread()->isInterruptionRequested() || !AdbInstallWorker(output, serial).install()) {
+        error = tr("Installation failed. The signed APK is in dist.");
+        return false;
+    }
+    return true;
+}
+
+QString ApkRecompileWorker::signedOutputPath(const QString &folder, const QStringList &arguments, QString &error)
+{
+    error.clear();
     for (const auto &arg : arguments) {
         if (arg.startsWith("-o") || arg == "--output" || arg.startsWith("--output=")) {
-            error = tr("Remove the custom output option before deploying. Deployment manages its own output.");
-            return false;
+            error = tr("Remove the custom output option. Signed builds manage their own output.");
+            return {};
         }
     }
     const QDir dist(QDir(folder).filePath("dist"));
-    if (QFileInfo(dist.path()).isSymLink() || QFileInfo(dist.path()).isJunction() || !QDir().mkpath(dist.path())) {
+    const QFileInfo dir(dist.path());
+    if (dir.isSymLink() || dir.isJunction() || (dir.exists() && !dir.isDir())) {
+        error = tr("Choose a project with a valid dist directory.");
+        return {};
+    }
+    const auto base = dist.filePath(QDir(folder).dirName() + "-signed");
+    QString destination = base + ".apk";
+    for (int n = 2; QFileInfo::exists(destination); ++n) {
+        destination = base + QString("-%1.apk").arg(n);
+    }
+    return destination;
+}
+
+bool ApkRecompileWorker::buildSigned(const QString &folder, const QStringList &arguments,
+                                     const ToolTask::Progress &progress, QString &output, QString &error)
+{
+    output.clear();
+    const auto destination = signedOutputPath(folder, arguments, error);
+    if (destination.isEmpty()) return false;
+    const QDir dist = QFileInfo(destination).dir();
+    if (!QDir().mkpath(dist.path())) {
         error = tr("Cannot create the build output directory.");
         return false;
     }
@@ -203,21 +235,10 @@ bool ApkRecompileWorker::deploy(const QString &folder, const QStringList &argume
         error = tr("Signing failed. Check the signing settings and console.");
         return false;
     }
-    // Never overwrite a previous build or select a stale APK from dist.
-    const auto base = dist.filePath(QDir(folder).dirName() + "-signed");
-    QString destination = base + ".apk";
-    for (int n = 2; QFileInfo::exists(destination); ++n) {
-        destination = base + QString("-%1.apk").arg(n);
-    }
     if (!QFile::rename(apk, destination)) {
         error = tr("Could not save the signed APK.");
         return false;
     }
     output = destination;
-    progress(80, tr("Installing on %1...").arg(serial));
-    if (cancelled() || !AdbInstallWorker(output, serial).install()) {
-        error = tr("Installation failed. The signed APK is in dist.");
-        return false;
-    }
     return true;
 }

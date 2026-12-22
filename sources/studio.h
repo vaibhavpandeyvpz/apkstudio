@@ -16,5 +16,6 @@ QColor error();
 QFont editorFont();
 QIcon icon(const QString &name);
 QIcon fileIcon(const QFileInfo &file);
+QToolButton *selector(QWidget *parent);
 QToolButton *button(QAction *action, QWidget *parent, bool withText = false);
 }

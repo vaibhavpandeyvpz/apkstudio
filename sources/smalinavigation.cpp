@@ -778,7 +778,7 @@ Smali::Analysis Smali::analyze(const QString &path, const QString &source, const
     bool payload = false;
     const auto finish = [&](bool closed) {
         if (openMethod.lineNumber && !closed) {
-            result.diagnostics.append({openMethod, QObject::tr("Missing .end method")});
+            result.diagnostics.append({openMethod, QObject::tr("Missing .end method"), Diagnostic::EndMethod});
         }
         for (const auto &branch : branches) {
             if (!labels.contains(branch.lineText.mid(branch.matchStart, branch.matchLength))) {
@@ -830,7 +830,7 @@ Smali::Analysis Smali::analyze(const QString &path, const QString &source, const
             }
         } else if (text == ".end method") {
             if (!openMethod.lineNumber) {
-                result.diagnostics.append({here, QObject::tr("Unexpected .end method")});
+                result.diagnostics.append({here, QObject::tr("Unexpected .end method"), Diagnostic::RemoveDirective});
             }
             finish(true);
         } else if (text.startsWith(".locals") || text.startsWith(".registers")) {
@@ -842,7 +842,7 @@ Smali::Analysis Smali::analyze(const QString &path, const QString &source, const
                 int count = value.toInt(&ok, value.startsWith("0x") ? 16 : 10);
                 const int extra = text.startsWith(".locals") ? checks.parameters : 0;
                 if (checks.noBody) {
-                    result.diagnostics.append({here, QObject::tr("Abstract and native methods cannot declare registers")});
+                    result.diagnostics.append({here, QObject::tr("Abstract and native methods cannot declare registers"), Diagnostic::RemoveDirective});
                 } else if (!ok || count > 65535 - extra || count + extra < checks.parameters) {
                     result.diagnostics.append({here, QObject::tr("Register count must cover %1 parameter words and fit in 65535 registers")
                         .arg(checks.parameters)});
