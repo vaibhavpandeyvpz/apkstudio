@@ -111,6 +111,30 @@ QString kind(const QString &split)
     return split.contains("config.") ? "Configuration" : "Feature";
 }
 
+QJsonArray parseSigningReport(const QString &report, Part &part)
+{
+    // Build Tools 37 labels the signer by signature scheme (e.g. "V3.0 Signer:").
+    static const QString signerPrefix = R"(^(?:Signer #1|V\d+(?:\.\d+)? Signer:) )";
+    static const QRegularExpression signerLine(signerPrefix);
+    part.certificate = field(report, signerPrefix + "certificate SHA-256 digest: ([0-9a-fA-F]{64})$").toLower();
+    part.signer = field(report, signerPrefix + "certificate DN: (.+)$");
+    QJsonArray checks;
+    for (const auto &line : report.split('\n')) {
+        if (line.startsWith("Verified using ") || line.startsWith("Verified for ")
+            || line.startsWith("Number of signers:") || line.startsWith("Signer #") || signerLine.match(line).hasMatch())
+            checks.append(line);
+    }
+    int index = 0;
+    for (const auto &cert : QSslCertificate::fromData(report.toUtf8())) {
+        const auto prefix = QString("Certificate #%1 ").arg(++index);
+        checks.append(prefix + "issuer: " + cert.issuerDisplayName());
+        checks.append(prefix + "serial: " + QString::fromLatin1(cert.serialNumber()));
+        checks.append(prefix + "valid from: " + cert.effectiveDate().toUTC().toString(Qt::ISODate));
+        checks.append(prefix + "valid until: " + cert.expiryDate().toUTC().toString(Qt::ISODate));
+    }
+    return checks;
+}
+
 bool inspect(const QString &path, Part &part, QString &error, bool verify)
 {
     part = {};
@@ -195,23 +219,9 @@ bool inspect(const QString &path, Part &part, QString &error, bool verify)
             }
         }
         if (verified) {
-            part.certificate = field(result, "^Signer #1 certificate SHA-256 digest: (\\w+)");
-            part.signer = field(result, "^Signer #1 certificate DN: (.+)$");
-            QJsonArray checks;
-            for (const auto &line : result.split('\n')) {
-                if (line.startsWith("Verified using ") || line.startsWith("Verified for ")
-                    || line.startsWith("Signer #") || line.startsWith("Number of signers:"))
-                    checks.append(line);
-            }
-            int index = 0;
-            for (const auto &cert : QSslCertificate::fromData(result.toUtf8())) {
-                const auto prefix = QString("Certificate #%1 ").arg(++index);
-                checks.append(prefix + "issuer: " + cert.issuerDisplayName());
-                checks.append(prefix + "serial: " + QString::fromLatin1(cert.serialNumber()));
-                checks.append(prefix + "valid from: " + cert.effectiveDate().toUTC().toString(Qt::ISODate));
-                checks.append(prefix + "valid until: " + cert.expiryDate().toUTC().toString(Qt::ISODate));
-            }
-            details.insert("signing", checks);
+            details.insert("signing", parseSigningReport(result, part));
+            if (part.certificate.isEmpty())
+                signatureError = "APK verified but no signing certificate digest was reported.";
         }
     }
     details.insert("package", part.package);

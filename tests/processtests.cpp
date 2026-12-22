@@ -173,6 +173,25 @@ private slots:
         QVERIFY(refreshed->error.isEmpty());
     }
 
+    void signingReportFormats()
+    {
+        const QString digest(64, 'a');
+        Packages::Part part;
+        for (const QString prefix : {"Signer #1", "V1 Signer:", "V2 Signer:", "V3.0 Signer:", "V3.1 Signer:"}) {
+            const auto report = QString("Number of signers: 1\n%1 certificate DN: CN=Test\n"
+                                        "%1 certificate SHA-256 digest: %2\n").arg(prefix, digest);
+            const auto lines = Packages::parseSigningReport(report, part);
+            QCOMPARE(part.signer, "CN=Test");
+            QCOMPARE(part.certificate, digest);
+            QCOMPARE(lines.size(), 3);
+            QCOMPARE(lines.last().toString(), prefix + " certificate SHA-256 digest: " + digest);
+        }
+        Packages::parseSigningReport("V3.0 Signer: certificate SHA-256 digest: bad\n"
+                                     "V3.0 Signer: public key SHA-256 digest: " + digest, part);
+        QVERIFY(part.certificate.isEmpty());
+        QVERIFY(part.signer.isEmpty());
+    }
+
     void installedAppsForActiveUser()
     {
         auto apps = Packages::parseAppList(

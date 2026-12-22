@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tooltask.h"
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
 
@@ -19,6 +20,7 @@ struct Installed {
 bool validId(const QString &name);
 QString kind(const QString &split);
 QString validate(const QList<Part> &parts, bool verify);
+QJsonArray parseSigningReport(const QString &report, Part &part);
 bool inspect(const QString &path, Part &part, QString &error, bool verify = true);
 bool unpack(const QString &archive, const QString &directory, QStringList &paths, QString &error);
 bool load(const QStringList &paths, QList<Part> &parts, const ToolTask::Progress &progress, QString &error);

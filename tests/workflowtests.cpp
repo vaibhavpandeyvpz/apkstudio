@@ -272,7 +272,8 @@ private slots:
         QVERIFY2(ApkSignWorker::signExisting(base, error), qPrintable(error));
         Packages::Part part;
         QVERIFY2(Packages::inspect(base, part, error), qPrintable(error));
-        QVERIFY2(!part.certificate.isEmpty(), "Install Android SDK build tools and set ANDROID_HOME.");
+        QVERIFY2(!part.certificate.isEmpty(), qPrintable(part.details["verificationError"].toString()));
+        QVERIFY(part.signer.contains("CN=APK Studio"));
         const auto merged = dir.filePath("merged.apk");
         cli({ "merge", merged, base, base }, 1);
         QVERIFY(!QFileInfo::exists(merged));
