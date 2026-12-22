@@ -85,7 +85,7 @@ QString ProcessUtils::adbExe()
 QString ProcessUtils::apktoolJar()
 {
     QSettings settings;
-    const QString jar = settings.value("apktool_jar").toString();
+    const QString jar = settings.value("apktool_jar", qEnvironmentVariable("APKSTUDIO_APKTOOL")).toString();
     return (!jar.isEmpty() && QFileInfo(jar).isFile()) ? jar : QString();
 }
 
@@ -265,6 +265,6 @@ ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &ar
 QString ProcessUtils::uberApkSignerJar()
 {
     QSettings settings;
-    const QString jar = settings.value("uas_jar").toString();
+    const QString jar = settings.value("uas_jar", qEnvironmentVariable("APKSTUDIO_SIGNER")).toString();
     return (!jar.isEmpty() && QFileInfo(jar).isFile()) ? jar : QString();
 }

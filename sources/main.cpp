@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include "splashwindow.h"
 #include "studio.h"
+#include "packages.h"
 
 void myMessageOutput(QtMsgType type, const QMessageLogContext &context, const QString &msg)
 {
@@ -33,22 +34,30 @@ void myMessageOutput(QtMsgType type, const QMessageLogContext &context, const QS
 
 int main(int argc, char *argv[])
 {
-    qInstallMessageHandler(myMessageOutput);
-    
     QApplication::setApplicationName("APK Studio");
     QApplication::setOrganizationDomain("vaibhavpandey.com");
     QApplication::setOrganizationName("Vaibhav Pandey");
+#ifdef APKSTUDIO_CLI
+    QCoreApplication app(argc, argv);
+    return Packages::cli(app.arguments().mid(1));
+#else
+    if (argc > 1 && QByteArray(argv[1]) == "--cli") {
+        QCoreApplication cli(argc, argv);
+        return Packages::cli(cli.arguments().mid(2));
+    }
+    qInstallMessageHandler(myMessageOutput);
     QApplication app(argc, argv);
     app.setWindowIcon(QIcon(":/images/icon.png"));
     Studio::initialize();
     QString apkFilePath;
     if (argc > 1) {
         const QFileInfo info(app.arguments().at(1));
-        if (info.isFile() && info.suffix().compare("apk", Qt::CaseInsensitive) == 0) {
+        if (info.isFile() && QStringList{"apk","apks","xapk","apkm","dex"}.contains(info.suffix().toLower())) {
             apkFilePath = info.absoluteFilePath();
         }
     }
     SplashWindow window(apkFilePath);
     window.show();
     return app.exec();
+#endif
 }

@@ -129,7 +129,13 @@ DeviceManager::DeviceManager(QWidget *parent) : QWidget(parent)
     };
     m_Browse = new QPushButton(Studio::icon("folder_open"), tr("Browse files…"));
     m_Browse->setObjectName("BrowseDevice");
-    actions->addWidget(m_Browse, 0, 0, 1, 2);
+    actions->addWidget(m_Browse, 0, 0);
+    m_Apps = button(0, 1, "list_alt", tr("Installed apps…"));
+    m_Apps->setObjectName("InstalledApps");
+    connect(m_Apps, &QPushButton::clicked, this, [this] {
+        const auto device = selected();
+        if (device.online()) emit applicationsRequested(device.serial);
+    });
     m_Install = button(1, 0, "package_2", tr("Install APK…"));
     m_Shell = button(1, 1, "terminal", tr("Open shell"));
     m_Shell->setToolTip(tr("Start an interactive device shell in a new terminal window"));
@@ -344,10 +350,11 @@ void DeviceManager::updateActions()
     m_Empty->setVisible(empty);
     m_List->setVisible(!empty);
     m_Details->setVisible(!empty);
-    for (auto button : {m_Browse, m_Install, m_Push, m_Pull, m_Shell, m_Reboot, m_Target}) button->setVisible(!empty);
+    for (auto button : {m_Apps, m_Browse, m_Install, m_Push, m_Pull, m_Shell, m_Reboot, m_Target}) button->setVisible(!empty);
     setFocusProxy(empty ? m_Empty : m_List);
     const bool target = device.online() && device.serial == QSettings().value("last_device").toString();
     m_Browse->setEnabled(device.canTransfer());
+    m_Apps->setEnabled(device.online() && !m_Busy);
     if (m_Explorer && m_Explorer->isVisible()) m_Explorer->sync();
     m_Install->setEnabled(!m_Busy && device.online());
     m_Shell->setEnabled(device.canTransfer());

@@ -348,7 +348,7 @@ void MainWindow::dropEvent(QDropEvent *event)
     event->acceptProposedAction();
     if (QFileInfo(path).isDir()) {
         openProject(path);
-    } else if (path.endsWith(".apk", Qt::CaseInsensitive)) {
+    } else if (QStringList{"apk","apks","xapk","apkm","dex"}.contains(QFileInfo(path).suffix().toLower())) {
         openApkFile(path);
     } else {
         openFile(path);

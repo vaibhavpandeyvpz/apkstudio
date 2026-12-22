@@ -17,6 +17,8 @@ public:
     QString apk() const;
     QString folder() const;
     DecompileOptions options() const;
+signals:
+    void inspectRequested();
 private:
     int m_Major;
     QCheckBox *m_NoDebug;

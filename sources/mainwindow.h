@@ -199,6 +199,9 @@ private:
     void setupTasks();
     void attachNotifications();
     void signApk(QString path);
+    void inspectPackages(const QStringList &paths, bool temporary = false, bool allowOpen = true);
+    void installedApps(const QString &serial);
+    void openDex(const QString &path);
     void installApk(const QString &path);
     void installOnDevice(const QString &path, const QString &device);
     void startTask(const QString &title, const QString &folder, ToolTask::Job job,

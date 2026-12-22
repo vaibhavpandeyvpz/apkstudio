@@ -12,6 +12,7 @@
 #include "devicelistworker.h"
 #include "deviceexplorer.h"
 #include "processutils.h"
+#include "packages.h"
 
 class ProcessTests : public QObject
 {
@@ -72,6 +73,77 @@ private slots:
         QVERIFY(!DeviceFs::validName(QString("a") + QChar::Null + "b"));
         QVERIFY(DeviceFs::validName(".hidden"));
         QCOMPARE(DeviceFs::quote("/sdcard/it's $(test);"), QString("'/sdcard/it'\\''s $(test);'"));
+    }
+
+    void installedAppsForActiveUser()
+    {
+        auto apps = Packages::parseAppList(
+            "package:/data/app/org.example.app-abc==/base.apk=org.example.app versionCode:71\r\n"
+            "package:/data/app/invalid.apk=invalid;name\n", false, "10");
+        apps.append(Packages::parseAppList("package:/system/app/Example/Example.apk=org.example.system", true, "10"));
+        QCOMPARE(apps.size(), 2);
+        QCOMPARE(apps.first().package, QString("org.example.app"));
+        QCOMPARE(apps.first().path, QString("/data/app/org.example.app-abc==/base.apk"));
+        QCOMPARE(apps.first().version, QString("71"));
+        QVERIFY(!apps.first().system);
+        QVERIFY(apps.last().system);
+        QVERIFY(apps.last().version.isEmpty());
+        Packages::applyAppMetadata(apps,
+            "  Package [org.example.app] (abc):\n    versionName=1.0.70\n"
+            "    lastUpdateTime=2026-12-22 10:18:08\n"
+            "    User 0: installed=true\n      firstInstallTime=2020-09-01 12:30:00\n"
+            "    User 10: installed=true\n      firstInstallTime=2026-12-21 11:12:13\n"
+            "  Package [org.example.system] (def):\n    firstInstallTime=2018-07-31 23:33:34\n"
+            "  Package [org.example.system] (old):\n    firstInstallTime=ignored\n");
+        QCOMPARE(apps.first().versionName, QString("1.0.70"));
+        QCOMPARE(apps.first().installed, QString("2026-12-21 11:12:13"));
+        QCOMPARE(apps.first().updated, QString("2026-12-22 10:18:08"));
+        QCOMPARE(apps.last().installed, QString("2018-07-31 23:33:34"));
+    }
+
+    void packageIdentityAndSplits()
+    {
+        QVERIFY(Packages::validId("android"));
+        QVERIFY(Packages::validId("org.example.app_2"));
+        for (const auto &invalid : {"", ".app", "org..app", "org.app\n", "org.app;id", "org.app --other"})
+            QVERIFY(!Packages::validId(invalid));
+        QCOMPARE(Packages::kind("config.x86_64"), QString("Architecture"));
+        QCOMPARE(Packages::kind("config.en"), QString("Language"));
+        QCOMPARE(Packages::kind("config.hdpi"), QString("Density"));
+        Packages::Part base;
+        base.package = "org.example.app";
+        base.version = "71";
+        base.certificate = "original";
+        auto split = base;
+        split.split = "config.x86";
+        QVERIFY(Packages::validate({split, base}, true).isEmpty());
+        QVERIFY(!Packages::validate({split}, true).isEmpty());
+        QVERIFY(!Packages::validate({base, split, split}, true).isEmpty());
+        QVERIFY(!Packages::validate({base, base}, true).isEmpty());
+        split.certificate.clear();
+        QVERIFY(!Packages::validate({base, split}, true).isEmpty());
+        split.certificate = "other";
+        QVERIFY(!Packages::validate({base, split}, true).isEmpty());
+        split.version = "72";
+        QVERIFY(!Packages::validate({base, split}, false).isEmpty());
+        split.version = "71";
+        split.package = "org.example.other";
+        QVERIFY(!Packages::validate({base, split}, false).isEmpty());
+    }
+
+    void packageOutputsNeverOverwrite()
+    {
+        QTemporaryDir work;
+        QVERIFY(work.isValid());
+        const auto path = work.filePath("classes.dex");
+        QString error;
+        QVERIFY(Packages::saveNew(path, "invalid", error));
+        QVERIFY(!Packages::saveNew(path, "replacement", error));
+        QFile input(path);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        QCOMPARE(input.readAll(), QByteArray("invalid"));
+        QVERIFY(!Packages::decodeDex(path, work.filePath("workspace"), error));
+        QVERIFY(!QFileInfo::exists(work.filePath("workspace")));
     }
 
     void streamedDeviceLists()

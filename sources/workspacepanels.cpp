@@ -165,6 +165,7 @@ void MainWindow::createPanels()
     m_Devices = new DeviceManager;
     m_DockDevices = dock(tr("Device manager"), "DevicesDock", Qt::RightDockWidgetArea, m_Devices);
     connect(m_Devices->settingsAction(), &QAction::triggered, this, [this] { showSettings(1); });
+    connect(m_Devices, &DeviceManager::applicationsRequested, this, &MainWindow::installedApps);
     connect(m_Devices, &DeviceManager::targetChanged, this, &MainWindow::updateBuildActions);
     connect(m_Devices, &DeviceManager::installRequested, this, &MainWindow::installOnDevice);
     connect(m_Devices, &DeviceManager::taskRequested, this,

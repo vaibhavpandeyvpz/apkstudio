@@ -275,6 +275,15 @@ QMenuBar *MainWindow::buildMenuBar()
     auto menubar = new QMenuBar(this);
     auto file = menubar->addMenu(tr("&File"));
     m_ActionApk = file->addAction(Studio::icon("package_2"), tr("Open APK..."), QKeySequence::New, this, &MainWindow::handleActionApk);
+    file->addAction(Studio::icon("info"), tr("Inspect APK or splits…"), this, [this] {
+        if (m_Task) return;
+        const auto paths = QFileDialog::getOpenFileNames(this, tr("Inspect APK or splits"), {},
+            tr("Android packages (*.apk *.apks *.xapk *.apkm)"));
+        if (!paths.isEmpty()) inspectPackages(paths);
+    });
+    file->addAction(Studio::icon("code"), tr("Open DEX…"), this, [this] {
+        if (!m_Task) openDex(QFileDialog::getOpenFileName(this, tr("Open DEX"), {}, tr("Dalvik bytecode (*.dex)")));
+    });
     m_ActionFolder = file->addAction(Studio::icon("folder_open"), tr("Open folder..."), QKeySequence::Open, this, &MainWindow::handleActionFolder);
     m_ActionFile = file->addAction(Studio::icon("file_open"), tr("Open file..."), Qt::CTRL | Qt::ALT | Qt::Key_O, this, &MainWindow::handleActionFile);
     file->addAction(tr("Open Apktool project..."), this, [this] {
@@ -609,7 +618,7 @@ void MainWindow::handleActionApk()
     const QString path = QFileDialog::getOpenFileName(this,
                                                       tr("Browse APK"),
                                                       QString(),
-                                                      tr("Android APK File(s) (*.apk)"));
+                                                      tr("Android packages (*.apk *.apks *.xapk *.apkm *.dex)"));
 #ifdef QT_DEBUG
     qDebug() << "User selected to open" << path;
 #endif
@@ -624,7 +633,12 @@ void MainWindow::openApkFile(const QString &apkPath)
         return;
     }
     
+    if (apkPath.endsWith(".dex", Qt::CaseInsensitive)) return openDex(apkPath);
+    if (!apkPath.endsWith(".apk", Qt::CaseInsensitive)) return inspectPackages({apkPath});
     ApkDecompileDialog dialog(QDir::toNativeSeparators(apkPath), this, apktoolMajor());
+    connect(&dialog, &ApkDecompileDialog::inspectRequested, this, [this, apkPath] {
+        inspectPackages({apkPath}, false, false);
+    });
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
@@ -683,8 +697,14 @@ void MainWindow::updateBuildActions()
         if (m_DockSearch->isVisible()) m_FindInFilesDialog->setSearchRoot(folder);
     }
     m_ActionProperties->setEnabled(enabled && QFileInfo(QDir(folder).filePath("AndroidManifest.xml")).isFile());
+    const bool dex = !folder.isEmpty() && QFileInfo::exists(QDir(folder).filePath(".apkstudio-dex"));
+    m_ActionBuild->setText(dex ? tr("Build DEX…") : tr("Build APK"));
     m_ActionBuild->setEnabled(enabled);
-    m_ActionDeploy->setEnabled(enabled);
+    m_ActionDeploy->setEnabled(enabled && !dex);
+    if (m_BuildOptions) {
+        for (auto action : m_BuildOptions->actions())
+            if (action->parent() == m_BuildOptions && !action->isSeparator()) action->setEnabled(enabled && !dex);
+    }
     m_ActionLauncher->setEnabled(QFileInfo(QDir(activeProjectFolder()).filePath("AndroidManifest.xml")).isFile()
                                  && !activeProjectFolder().isEmpty());
     updateWindowTitle();

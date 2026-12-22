@@ -2,6 +2,8 @@
 #include "apkrecompileworker.h"
 #include "adbinstallworker.h"
 #include "builddialog.h"
+#include "packages.h"
+#include <QFileDialog>
 #include "deviceselectiondialog.h"
 #include "sourcecodeedit.h"
 #include "studio.h"
@@ -396,9 +398,18 @@ void MainWindow::buildProject(BuildMode mode)
     if (m_Task || !QFileInfo(QDir(folder).filePath("apktool.yml")).isFile() || folder.isEmpty()) return;
     const bool deploy = mode == BuildMode::Deploy;
     const bool sign = mode == BuildMode::Sign;
-    BuildDialog options(folder, apktoolMajor(), this, mode);
-    if (options.exec() != QDialog::Accepted || mode == BuildMode::Configure) return;
-    const auto arguments = options.arguments();
+    const bool dex = QFileInfo::exists(QDir(folder).filePath(".apkstudio-dex"));
+    QStringList arguments;
+    QString dexOutput;
+    if (dex) {
+        if (deploy || sign || mode == BuildMode::Configure) return;
+        dexOutput = QFileDialog::getSaveFileName(this, tr("Save new DEX"), folder + "-rebuilt.dex", tr("DEX files (*.dex)"));
+        if (dexOutput.isEmpty()) return;
+    } else {
+        BuildDialog options(folder, apktoolMajor(), this, mode);
+        if (options.exec() != QDialog::Accepted || mode == BuildMode::Configure) return;
+        arguments = options.arguments();
+    }
     QString serial;
     if ((deploy || sign) && (ProcessUtils::uberApkSignerJar().isEmpty() || (deploy && ProcessUtils::adbExe().isEmpty()))) {
         QMessageBox::warning(this, tr("Build"), tr("Check the signer and device tools in Settings → Binaries."));
@@ -421,6 +432,18 @@ void MainWindow::buildProject(BuildMode mode)
     }
     struct BuildResult { QString output, error; };
     auto data = std::make_shared<BuildResult>();
+    if (dex) {
+        startTask(tr("Building DEX…"), folder, [=](const ToolTask::Progress &) {
+            return Packages::buildDex(folder, dexOutput, data->error);
+        }, [this, data, dexOutput](ToolTask::Result result) {
+            if (result == ToolTask::Cancelled) return tr("DEX build cancelled.");
+            if (result != ToolTask::Succeeded) return data->error;
+            m_OutputPath = dexOutput;
+            m_OutputInstall->hide();
+            return tr("Built %1").arg(QFileInfo(dexOutput).fileName());
+        });
+        return;
+    }
     startTask(deploy ? tr("Build, sign and install") : sign ? tr("Build and sign") : tr("Building APK…"), folder,
         [=](const ToolTask::Progress &report) {
             if (deploy) return ApkRecompileWorker::deploy(folder, arguments, serial, report, data->output, data->error);

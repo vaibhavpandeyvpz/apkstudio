@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Find Qt6
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Widgets Svg)
+find_package(Qt6 REQUIRED COMPONENTS Core CorePrivate Concurrent Gui Network Widgets Svg Xml)
 
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
@@ -80,6 +80,10 @@ set(SOURCES
     sources/devicelistworker.cpp
     sources/devicemanager.cpp
     sources/devicefiles.cpp
+    sources/packages.cpp
+    sources/packagemerge.cpp
+    sources/packagecli.cpp
+    sources/packageviews.cpp
     sources/deviceexplorer.cpp
     sources/deviceselectiondialog.cpp
     sources/findinfilesdialog.cpp
@@ -132,6 +136,7 @@ set(HEADERS
     sources/desktopdatabaseupdateworker.h
     sources/devicelistworker.h
     sources/devicemanager.h
+    sources/packages.h
     sources/deviceexplorer.h
     sources/deviceselectiondialog.h
     sources/findinfilesdialog.h
@@ -172,6 +177,10 @@ add_library(ApkStudioCore STATIC ${SOURCES} ${HEADERS})
 # Create executable
 if(WIN32)
     add_executable(${PROJECT_NAME} WIN32 sources/main.cpp ${RESOURCES})
+    add_executable(ApkStudio-cli sources/main.cpp)
+    target_compile_definitions(ApkStudio-cli PRIVATE APKSTUDIO_CLI)
+    target_link_libraries(ApkStudio-cli PRIVATE ApkStudioCore)
+    set_target_properties(ApkStudio-cli PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/$<CONFIG>)
 elseif(APPLE)
     add_executable(${PROJECT_NAME} MACOSX_BUNDLE sources/main.cpp ${RESOURCES})
 else()
@@ -187,6 +196,7 @@ target_include_directories(ApkStudioCore PUBLIC
 )
 
 # Link libraries
+target_link_libraries(ApkStudioCore PRIVATE Qt6::CorePrivate Qt6::Concurrent Qt6::Xml)
 target_link_libraries(ApkStudioCore PUBLIC
     Qt6::Core
     Qt6::Gui

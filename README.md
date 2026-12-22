@@ -159,6 +159,9 @@ Open **View → Device manager** (Alt+6), the Android icon in the sidebar, or **
 
 Select a serial to see the model and Android version when available. Right-click to copy the serial. **Use for builds** remembers the selection for deployment. Unavailable actions are disabled until the device is ready.
 
+- **Installed apps** opens a window for the selected serial and active Android user. Filter by **All apps**, **User installed** or **System apps**. Sort by package, state, version or install date. Select an app for its name, icon, update time, APK count and base size. Right-click to copy the package name or base APK path. Refresh after changing Android users.
+- Selecting an app loads its name and icon in the background. APK Studio temporarily pulls the selected base APK (up to 96 MiB) and keeps the preview in memory until you refresh or close the window. Large apps, inaccessible packages and unsupported icon formats may show a generic icon. Names and icons require Android SDK Build Tools.
+- **Pull APKs** saves the base and installed splits in a new folder. **Inspect** opens the package inspector without modifying the device. Launch an app directly or confirm force stop, disable, enable or uninstall. Uninstall removes the user-installed app and its data for the active Android user. Android may restrict these operations. System apps cannot be uninstalled here.
 - **Browse files** opens a separate file explorer for the selected device. Expand folders in place, double-click a folder to enter it or press Ctrl+L to enter a path. Use Alt+Up for the parent folder and F5 to refresh. The toolbar and context menu offer transfers, path copying, folder creation, renaming and confirmed deletion of files, links or empty folders. The explorer uses the device shell's existing permissions and updates when you select another device.
 - **Install APK** lets you choose a local package and install it on the selected device.
 - **Open shell** starts an interactive ADB session in a separate terminal window.
@@ -167,6 +170,34 @@ Select a serial to see the model and Android version when available. Right-click
 - **Reboot** asks you to confirm the device and mode. Available modes depend on the connection and device support.
 
 Transfers, installs and reboot requests use the background task controls in Console. Cancelling a task cannot undo a completed transfer or a reboot already requested.
+
+### Package inspector and DEX files
+
+Use **File → Inspect APK or splits** to select APKs or an `.apks`, `.apkm` or `.xapk` archive. You can also inspect a package from the Open APK dialog before decoding it. Set `ANDROID_HOME` to an Android SDK with Build Tools for metadata and signature checks. APK Studio also looks beside SDK Platform Tools. Certificate verification requires Java.
+
+The inspector shows the selected APK’s version, launcher, SDK levels, permissions, architectures, DEX files, sizes and signing certificate when available. Check the base and the splits appropriate for your device to install them together, or export selected APKs. Archive extraction copies APKs only. It skips expansion files and does not automatically choose variants.
+
+**Merge and sign** rebuilds compatible configuration splits with Apktool and the configured signer. It checks the package, version and certificate before merging. Feature modules and conflicting resources are unsupported. The output uses your signing key and may not install over the original app. Keep the original APK set.
+
+**File → Open DEX** creates a Smali workspace from one standalone DEX file. Edit the Smali and use **Build DEX** to write a new file. This workflow requires Apktool and Java.
+
+### Command line
+
+Use `ApkStudio --cli --help` for the full command list. On Windows use `ApkStudio-cli.exe` without the `--cli` prefix. Commands write JSON results to stdout, send progress and errors to stderr and return a nonzero status on failure. Choose new paths for exports.
+
+```sh
+ApkStudio --cli apps SERIAL
+ApkStudio --cli apps SERIAL --system
+ApkStudio --cli pull SERIAL PACKAGE_ID ./exported
+ApkStudio --cli inspect ./exported
+ApkStudio --cli extract bundle.apks ./parts
+ApkStudio --cli install SERIAL ./exported
+ApkStudio --cli merge combined.apk ./exported
+ApkStudio --cli decode app.apk ./project
+ApkStudio --cli build ./project --sign
+ApkStudio --cli dex-open classes.dex ./bytecode
+ApkStudio --cli dex-build ./bytecode rebuilt.dex
+```
 
 ### Building and managing frameworks
 
@@ -207,7 +238,7 @@ In **Settings → Binaries**, select the Java executable, or leave the field bla
 #### Requirements
 
 - **CMake** 3.16 or higher
-- **Qt6** 6.10.1 or higher (Core, Gui, Network, Svg, Widgets components)
+- **Qt6** 6.10.1 or higher (Concurrent, Core with matching private headers, Gui, Network, Svg, Widgets and Xml components. On Debian-based systems the private headers are in `qt6-base-private-dev`)
 - **C++17** compatible compiler
 - **Git** (for version information)
 

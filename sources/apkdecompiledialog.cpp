@@ -79,6 +79,9 @@ QWidget *ApkDecompileDialog::buildButtonBox()
     };
     connect(m_EditFolder, &QLineEdit::textChanged, this, validate);
     validate();
+    auto inspect = m_ButtonBox->addButton(tr("Inspect APK…"), QDialogButtonBox::ActionRole);
+    inspect->setIcon(Studio::icon("info"));
+    connect(inspect, &QPushButton::clicked, this, &ApkDecompileDialog::inspectRequested);
     m_ButtonBox->addButton(QDialogButtonBox::Cancel);
     connect(m_ButtonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(m_ButtonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
