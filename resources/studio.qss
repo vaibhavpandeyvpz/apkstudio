@@ -94,12 +94,12 @@ QWidget#DockTitle QLabel, QLabel[heading="true"] { font-weight: 600; }
 QWidget#DockBody QTreeView, QWidget#DockBody QListView { background: @panel; border-color: transparent; }
 QWidget#DockBody QTreeView:focus, QWidget#DockBody QListView:focus { border-color: @accent; }
 QTabWidget#InspectorTabs::pane, QTabWidget#MethodTabs::pane { border: 0; }
-QTabWidget#InspectorTabs QTabBar::tab { padding: 7px 12px; border-bottom: 2px solid transparent; color: @muted; }
+QTabWidget#InspectorTabs QTabBar::tab { padding: 8px 12px 6px; border-bottom: 2px solid transparent; color: @muted; }
 QTabWidget#InspectorTabs QTabBar::tab:hover { background: @hover; color: @text; }
 QTabWidget#InspectorTabs QTabBar::tab:selected { background: @base; border-bottom-color: @accent; color: @text; }
 QTabWidget#Editors::pane { border: 0; background: @base; }
 QTabWidget#Editors QTabBar { background: @chrome; }
-QTabWidget#Editors QTabBar::tab { padding: 7px 10px; border-right: 1px solid @edge; border-bottom: 2px solid transparent; color: @muted; }
+QTabWidget#Editors QTabBar::tab { padding: 9px 10px 5px; border-right: 1px solid @edge; border-bottom: 2px solid transparent; color: @muted; }
 QTabWidget#Editors QTabBar::tab:hover { background: @hover; color: @text; }
 QTabWidget#Editors QTabBar::tab:selected { color: @text; background: @base; border-bottom-color: @accent; }
 QTabWidget#Editors QTabBar::tab:focus { border-bottom-color: @accent; }

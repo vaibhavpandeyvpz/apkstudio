@@ -1,6 +1,11 @@
 #include "studio.h"
 #include <QAction>
 #include <QApplication>
+#include <QAbstractButton>
+#include <QPushButton>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QTabBar>
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
@@ -19,6 +24,13 @@
 #include <QToolButton>
 
 namespace {
+// Keep the visible capitals centered on the glyph. Qt normally centers the
+// entire line, including the space it reserves below the baseline.
+qreal labelBaseline(const QFontMetricsF &metrics, qreal center)
+{
+    return center + metrics.capHeight() / 2;
+}
+
 // Keep the vectors in the application. Rasterize at the target screen's pixel
 // density, including when the window moves between monitors or changes theme.
 class Symbol final : public QIconEngine
@@ -29,7 +41,16 @@ public:
 
     void paint(QPainter *p, const QRect &rect, QIcon::Mode mode, QIcon::State state) override
     {
-        p->drawPixmap(rect, scaledPixmap(rect.size(), mode, state, p->device()->devicePixelRatioF()));
+        auto target = rect;
+        // Embedded search actions paint into a separate tool button. Align
+        // the glyph with the line edit without moving its cursor or hit area.
+        const auto button = dynamic_cast<const QToolButton *>(p->device());
+        if (button && qobject_cast<const QLineEdit *>(button->parentWidget())) {
+            const QFontMetricsF metrics(button->parentWidget()->font(), p->device());
+            const qreal center = (metrics.ascent() - metrics.descent()) / 2;
+            target.translate(0, qRound(center - metrics.capHeight() / 2));
+        }
+        p->drawPixmap(target, scaledPixmap(rect.size(), mode, state, p->device()->devicePixelRatioF()));
     }
 
     QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
@@ -67,8 +88,6 @@ private:
     QString m_Name;
 };
 
-// Qt centers text using the full line box, which leaves short toolbar
-// labels below the icon. Align their capitals with the center of the SVG.
 class LabelButton final : public QToolButton
 {
 public:
@@ -125,7 +144,7 @@ public:
         }
         painter.setPen(ink);
         const int x = isRightToLeft() ? rect().width() - left - width : left + size.width() + gap;
-        painter.drawText(QPointF(x, center + metrics.capHeight() / 2), text);
+        painter.drawText(QPointF(x, labelBaseline(metrics, center)), text);
         if (!arrow) return;
         painter.setRenderHint(QPainter::Antialiasing);
         const int edge = isRightToLeft() ? arrow : rect().width() - arrow;
@@ -151,6 +170,39 @@ class StudioStyle final : public QProxyStyle
 {
 public:
     StudioStyle() : QProxyStyle("Fusion") {}
+
+    void drawItemText(QPainter *painter, const QRect &rect, int flags, const QPalette &palette,
+                      bool enabled, const QString &text, QPalette::ColorRole role) const override
+    {
+        // Stylesheet controls share this final text pass even when Qt draws
+        // the icon itself. Keep its mnemonic, elision, focus and RTL logic.
+        const auto widget = dynamic_cast<const QWidget *>(painter->device());
+        const auto tabs = qobject_cast<const QTabBar *>(widget);
+        const auto button = qobject_cast<const QAbstractButton *>(widget);
+        const auto combo = qobject_cast<const QComboBox *>(widget);
+        if ((tabs || button || combo) && (flags & Qt::AlignVCenter) && !text.isEmpty()
+            && !text.contains('\n')) {
+            const QFontMetricsF metrics(painter->font(), painter->device());
+            // Tab icons use the inclusive QRect center. Buttons place the
+            // center at half the height, one pixel lower on even rows.
+            const int center = tabs ? rect.center().y() : rect.y() + rect.height() / 2;
+            const qreal scale = painter->device()->devicePixelRatioF();
+            const qreal iconCenter = qRound(center * scale) / scale;
+            const qreal baseline = rect.y() + (rect.height() - metrics.height()) / 2 + metrics.ascent();
+            // Fusion leaves a narrow gap on push buttons and a wider one on
+            // tabs. Keep a similar gap for icon labels in either direction.
+            int spacing = 0;
+            if (tabs && !tabs->tabIcon(tabs->tabAt(rect.center())).isNull()) spacing = -2;
+            if (qobject_cast<const QPushButton *>(button) && !button->icon().isNull()) spacing = 2;
+            painter->save();
+            painter->translate(widget->isRightToLeft() ? -spacing : spacing,
+                               labelBaseline(metrics, iconCenter) - baseline);
+            QProxyStyle::drawItemText(painter, rect, flags, palette, enabled, text, role);
+            painter->restore();
+            return;
+        }
+        QProxyStyle::drawItemText(painter, rect, flags, palette, enabled, text, role);
+    }
 
     QIcon standardIcon(StandardPixmap id, const QStyleOption *option, const QWidget *widget) const override
     {
@@ -388,7 +440,8 @@ QListWidget#SettingsNav::item { padding: 6px 8px; }
 QCheckBox, QRadioButton { padding: 2px 0; }
 QWidget#TaskBar QPushButton { padding: 3px 9px; }
 QPushButton { padding: 3px 9px; }
-QTabWidget#Editors QTabBar::tab { padding: 4px 8px; }
+QTabWidget#Editors QTabBar::tab { padding: 6px 8px 2px; }
+QTabWidget#InspectorTabs QTabBar::tab { padding: 5px 9px 3px; }
 QHeaderView::section { padding: 4px; }
 )";
         }

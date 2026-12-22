@@ -77,6 +77,45 @@ private slots:
         QSettings().clear();
     }
 
+    void iconLabelAlignment()
+    {
+        // Measure the painted glyphs, since the layout rectangles are already
+        // centered even when the text baseline is visibly too low.
+        if (!QFontMetrics(QApplication::font()).inFont('H')) QSKIP("No font available for measuring capitals");
+        const auto icon = Studio::icon("image");
+        QPushButton button(icon, "H");
+        button.ensurePolished();
+        button.resize(button.sizeHint());
+        QTabWidget tabs;
+        tabs.setObjectName("InspectorTabs");
+        tabs.addTab(new QWidget, icon, "H");
+        tabs.setAttribute(Qt::WA_DontShowOnScreen);
+        tabs.resize(280, 96);
+        tabs.show();
+
+        for (QWidget *control : QList<QWidget *>{&button, tabs.tabBar()}) {
+            const auto image = control->grab().toImage();
+            const int inset = qCeil(3 * image.devicePixelRatio());
+            const bool dark = Studio::dark();
+            // Ignore the border and tab underline. The first blank column
+            // between the two shapes separates the icon from the capital H.
+            QRect first, second;
+            bool gap = false;
+            for (int x = inset; x < image.width() - inset; ++x) {
+                QRect column;
+                for (int y = inset; y < image.height() - inset; ++y) {
+                    const int value = qGray(image.pixel(x, y));
+                    if (dark ? value > 110 : value < 155) column |= QRect(x, y, 1, 1);
+                }
+                if (!first.isEmpty() && column.isEmpty()) gap = true;
+                (gap ? second : first) |= column;
+            }
+            QVERIFY(!first.isEmpty() && !second.isEmpty());
+            const qreal delta = qAbs(QRectF(first).center().y() - QRectF(second).center().y());
+            QVERIFY2(delta <= image.devicePixelRatio(), control->metaObject()->className());
+        }
+    }
+
     void launcherActivities()
     {
         const auto source = QString::fromUtf8(

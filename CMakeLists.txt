@@ -355,5 +355,9 @@ if(BUILD_TESTING)
     target_link_libraries(EditorTests PRIVATE ApkStudioCore Qt6::Test)
     add_test(NAME EditorTests COMMAND EditorTests)
     set_tests_properties(EditorTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    # The offscreen plugin on Windows needs a font directory to render real glyphs.
+    if(WIN32 AND IS_DIRECTORY "$ENV{SystemRoot}/Fonts")
+        set_property(TEST EditorTests APPEND PROPERTY ENVIRONMENT "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
+    endif()
 endif()
 
