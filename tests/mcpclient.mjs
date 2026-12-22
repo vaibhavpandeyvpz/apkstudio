@@ -9,7 +9,7 @@ import { stat } from 'node:fs/promises';
 const sdk = file => import(pathToFileURL(join(process.env.APKSTUDIO_MCP_SDK, 'dist/esm/client', file)));
 const { Client } = await sdk('index.js');
 const { StreamableHTTPClientTransport } = await sdk('streamableHttp.js');
-const [endpoint, dir] = process.argv.slice(2);
+const [endpoint, dir, apk] = process.argv.slice(2);
 const client = new Client({ name: 'studio-client-test', version: '1.0.0' });
 const transport = new StreamableHTTPClientTransport(new URL(endpoint));
 async function call(name, args = {}) {
@@ -72,10 +72,9 @@ try {
     assert.ok((await readFile(file)).equals(await readFile(copy)));
     console.log('Device inventory, install, metadata, package pull, directory listing and bidirectional transfer passed');
   }
-  const apk = process.env.APKSTUDIO_TEST_APK;
-  if (apk) {
+  {
     const { apks } = await job('package_inspect', { paths: [apk] });
-    assert.ok(apks[0].package);
+    assert.equal(apks[0].package, 'studio.fixture.hello');
     const manifest = await job('apk_contents', { path: apk, view: 'xml', query: 'manifest' });
     assert.ok(manifest.items.length > 0);
     const methods = await job('apk_contents', { path: apk, view: 'methods', limit: 4 });

@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Studio Hello</string>
+    <string name="greeting">Hello, Android!</string>
+    <string name="count">Taps so far: %1$d</string>
+    <string name="button">Tap me</string>
+    <color name="accent">#176944</color>
+</resources>

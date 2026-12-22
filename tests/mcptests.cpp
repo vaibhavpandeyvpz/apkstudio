@@ -259,7 +259,9 @@ private slots:
         QVERIFY(server.start(0, error));
         QProcess client;
         client.setProcessChannelMode(QProcess::MergedChannels);
-        client.start("node", { QFINDTESTDATA("mcpclient.mjs"), server.endpoint(), dir.path() });
+        const auto apk = QFINDTESTDATA("fixtures/hello/hello.apk");
+        QVERIFY(!apk.isEmpty());
+        client.start("node", { QFINDTESTDATA("mcpclient.mjs"), server.endpoint(), dir.path(), apk });
         QVERIFY(client.waitForStarted());
         QTRY_VERIFY_WITH_TIMEOUT(client.state() == QProcess::NotRunning, 100000);
         auto log = client.readAll();

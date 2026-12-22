@@ -131,13 +131,14 @@ private slots:
 
     void inspectLocalPackage()
     {
-        const auto file = qEnvironmentVariable("APKSTUDIO_TEST_APK");
-        if (file.isEmpty()) QSKIP("Set APKSTUDIO_TEST_APK to a local APK with resources and bytecode.");
+        const auto file = QFINDTESTDATA("fixtures/hello/hello.apk");
+        QVERIFY(!file.isEmpty());
         const auto res = ApkAnalysis::resources(file);
         QVERIFY2(res->error.isEmpty(), qPrintable(res->error));
         QVERIFY2(res->tableError.isEmpty(), qPrintable(res->tableError));
         QVERIFY(!res->rows.isEmpty());
-        QVERIFY(!res->metadata.value("package").toString().isEmpty());
+        QCOMPARE(res->metadata.value("package").toString(), "studio.fixture.hello");
+        QVERIFY(res->xmlFiles.contains("res/layout/main.xml"));
         QVERIFY(res->xmlFiles.contains("AndroidManifest.xml"));
         QVERIFY(ApkAnalysis::resources(file) == res);
         QString error;
@@ -148,6 +149,8 @@ private slots:
         QVERIFY2(data->error.isEmpty(), qPrintable(data->error));
         QVERIFY(!data->classes.isEmpty());
         QVERIFY(!data->definitions.isEmpty());
+        QVERIFY(!data->uses.isEmpty());
+        QVERIFY(data->strings.contains("tap_count"));
         QVERIFY(ApkAnalysis::dex(file, "classes.dex") == data);
         for (auto i = data->uses.cbegin(); i != data->uses.cend(); ++i) {
             for (const auto &use : i.value()) {

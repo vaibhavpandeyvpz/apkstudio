@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-x11-0 fonts-dejavu-core
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.1"
+          modules: qtimageformats
+          cache: true
+      - name: Configure
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQHEXVIEW_BUILD_EXAMPLE=OFF -DBUILD_TESTING=ON \
+            -DAPKSTUDIO_COVERAGE=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
+      - name: Build application and tests
+        run: cmake --build build --config Release --parallel 3
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;35.0.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare integration tests
+        run: |
+          npm install --prefix build/sdk --ignore-scripts --no-audit --no-fund --no-package-lock @modelcontextprotocol/sdk@1.32.2
+          node tests/prepare-ci.mjs
+      - name: Run all tests
+        working-directory: build
+        env:
+          QT_FORCE_STDERR_LOGGING: '1'
+        run: |
+          ctest -C Release --no-tests=error --output-on-failure --output-junit results.xml
+          # CTest treats individual skipped Qt Test functions as successes.
+          test -s Testing/Temporary/LastTest.log
+          if grep -E 'SKIP[[:space:]]*:' Testing/Temporary/LastTest.log; then
+            echo "A Qt test was skipped. Check the integration fixtures."
+            exit 1
+          fi
+      - name: Report application coverage
+        if: always() && runner.os == 'Linux' && hashFiles('build/results.xml') != ''
+        run: |
+          python3 -m venv "$RUNNER_TEMP/coverage-tools"
+          "$RUNNER_TEMP/coverage-tools/bin/pip" install gcovr==8.4
+          mkdir -p build/coverage
+          "$RUNNER_TEMP/coverage-tools/bin/gcovr" -j 3 -r . --filter 'sources/.*\.cpp$' \
+            --txt build/coverage/summary.txt --html-details build/coverage/index.html \
+            --print-summary build/CMakeFiles/ApkStudioCore.dir/sources
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tests-${{ matrix.os }}
+          path: |
+            build/results.xml
+            build/Testing/Temporary/LastTest.log
+            build/coverage/

@@ -1,22 +1,50 @@
-name: Build
+name: CD
 
 on:
   push:
-    branches:
-      - master
-  pull_request:
-    branches:
-      - master
-  release:
-    types: [created]
+    tags: ['**']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag for the selected commit (existing or new)
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || github.event.created
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ref.outputs.tag }}
+      commit: ${{ steps.ref.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: ref
+        name: Verify release tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          git check-ref-format "refs/tags/$TAG"
+          commit=$(git rev-parse HEAD)
+          if git show-ref --verify --quiet "refs/tags/$TAG" && [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$commit" ]; then
+            echo "Choose the ref that matches the existing tag."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
   build-windows:
     name: Build Windows
+    needs: prepare
     runs-on: windows-latest
     steps:
       - name: Checkout code
@@ -33,14 +61,11 @@ jobs:
 
       - name: Configure CMake
         run: |
-          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DQHEXVIEW_BUILD_EXAMPLE=OFF -DBUILD_TESTING=OFF
 
       - name: Build
         run: |
-          cmake --build build --config Release --target ApkStudio ApkStudio-cli AssociationTests
-
-      - name: Test file associations
-        run: ctest --test-dir build -C Release -R '^AssociationTests$' --output-on-failure
+          cmake --build build --config Release
 
       - name: Deploy Qt dependencies
         shell: pwsh
@@ -84,19 +109,12 @@ jobs:
         with:
           name: ApkStudio-Windows-x64
           path: ApkStudio-Windows-x64.zip
+          if-no-files-found: error
           retention-days: 30
-
-      - name: Upload to release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ github.event.release.tag_name }}
-          files: ApkStudio-Windows-x64.zip
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-linux:
     name: Build Linux
+    needs: prepare
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -118,14 +136,11 @@ jobs:
 
       - name: Configure CMake
         run: |
-          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DQHEXVIEW_BUILD_EXAMPLE=OFF -DBUILD_TESTING=OFF
 
       - name: Build
         run: |
           cmake --build build --config Release -j$(nproc)
-
-      - name: Test file associations and local MCP server
-        run: ctest --test-dir build -R '^(AssociationTests|McpTests)$' --output-on-failure
 
       - name: Install
         run: |
@@ -178,17 +193,10 @@ jobs:
 
       - name: Create AppImage with linuxdeploy
         run: |
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          export OUTPUT=ApkStudio-Linux-x64.AppImage
           export QTDIR=${{ env.QT_ROOT_DIR }}
           ./linuxdeploy-x86_64.AppImage --appdir AppDir --executable AppDir/usr/bin/apkstudio --desktop-file AppDir/usr/share/applications/apkstudio.desktop --icon-file AppDir/apkstudio.png --plugin qt --output appimage
-
-      - name: Rename AppImage if tagged
-        run: |
-          if [ ! -z "${{ github.ref }}" ] && [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG_NAME=${GITHUB_REF#refs/tags/}
-            if [ -f ApkStudio-x86_64.AppImage ]; then
-              mv ApkStudio-x86_64.AppImage ApkStudio-${TAG_NAME}-x86_64.AppImage
-            fi
-          fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -198,29 +206,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload to release
-        if: github.event_name == 'release'
-        run: |
-          # Find the AppImage file
-          APPIMAGE_FILE=$(find . -maxdepth 1 -name "ApkStudio*.AppImage" -type f | head -1)
-          if [ -z "$APPIMAGE_FILE" ]; then
-            echo "Error: AppImage file not found"
-            exit 1
-          fi
-          echo "Found AppImage: $APPIMAGE_FILE"
-          echo "APPIMAGE_FILE=$APPIMAGE_FILE" >> $GITHUB_ENV
-
-      - name: Upload AppImage to release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ github.event.release.tag_name }}
-          files: ${{ env.APPIMAGE_FILE }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
   build-macos:
     name: Build macOS
+    needs: prepare
     runs-on: macos-latest
     steps:
       - name: Checkout code
@@ -257,14 +245,11 @@ jobs:
 
       - name: Configure CMake
         run: |
-          cmake -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${{ env.QT_DIR }}"
+          cmake -B build -DQHEXVIEW_BUILD_EXAMPLE=OFF -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${{ env.QT_DIR }}"
 
       - name: Build
         run: |
-          cmake --build build --config Release --target ApkStudio AssociationTests -j$(sysctl -n hw.ncpu)
-
-      - name: Test file associations
-        run: ctest --test-dir build -C Release -R '^AssociationTests$' --output-on-failure
+          cmake --build build --config Release -j$(sysctl -n hw.ncpu)
 
       - name: Deploy Qt frameworks
         run: |
@@ -303,7 +288,7 @@ jobs:
           APP_NAME="APK Studio"
           APP_BUNDLE_NAME="ApkStudio.app"
           APP_PATH="build/bin/${APP_BUNDLE_NAME}"
-          DMG_NAME="ApkStudio-macOS-x64.dmg"
+          DMG_NAME="ApkStudio-macOS-$(uname -m).dmg"
 
           if [ ! -d "$APP_PATH" ]; then
             echo "Error: App bundle not found at $APP_PATH"
@@ -348,7 +333,7 @@ jobs:
             echo "Contents of Resources directory:"
             ls -la "$APP_PATH/Contents/Resources/" 2>/dev/null || echo "Resources directory not found"
           fi
-          
+
           # Rename the bundle in DMG to show "APK Studio" instead of "ApkStudio"
           # The executable name stays the same, only the bundle name changes
           if [ -d "dmg_temp/${APP_BUNDLE_NAME}" ]; then
@@ -358,7 +343,7 @@ jobs:
           else
             DMG_APP_NAME="${APP_BUNDLE_NAME}"
           fi
-          
+
           # Re-sign the renamed bundle
           if [ -d "dmg_temp/${DMG_APP_NAME}" ]; then
             codesign --force --deep --sign - "dmg_temp/${DMG_APP_NAME}" || {
@@ -392,7 +377,7 @@ jobs:
               "$DMG_NAME" \
               dmg_temp/
           fi
-          
+
 
           # Verify DMG was created
           if [ -f "$DMG_NAME" ]; then
@@ -406,16 +391,30 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ApkStudio-macOS-x64
-          path: ApkStudio-macOS-x64.dmg
+          name: ApkStudio-macOS
+          path: ApkStudio-macOS-*.dmg
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload to release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v1
+  release:
+    name: Publish release
+    needs: [prepare, build-windows, build-linux, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          tag_name: ${{ github.event.release.tag_name }}
-          files: ApkStudio-macOS-x64.dmg
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          pattern: ApkStudio-*
+          merge-multiple: true
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ needs.prepare.outputs.commit }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/ApkStudio-Windows-x64.zip
+            dist/ApkStudio*.AppImage
+            dist/ApkStudio-macOS-*.dmg

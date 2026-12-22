@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Studio Hola</string>
+    <string name="greeting">¡Hola, Android!</string>
+    <string name="count">Toques: %1$d</string>
+    <string name="button">Toca aquí</string>
+</resources>

@@ -382,9 +382,13 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+The suite uses the small [Studio Hello app](tests/fixtures/hello) for APK and Android App Bundle tests. See [Testing](docs/testing.md) for integration tools, coverage and how to regenerate the fixtures.
+
 #### CI/CD
 
-The project uses GitHub Actions for automated builds on Windows, Linux, and macOS. Build artifacts are automatically created and uploaded on every push, pull request, and release.
+[CI](.github/workflows/ci.yml) builds and runs the full CTest suite on Windows, Linux and macOS for pushes and pull requests to `master`. Each runner uploads test results. Linux also produces a coverage report.
+
+[CD](.github/workflows/cd.yml) builds release packages with tests disabled. Push a new tag or run CD manually and enter the release tag for the selected ref. The release publishes after all three packages are ready.
 
 ### Credits
 

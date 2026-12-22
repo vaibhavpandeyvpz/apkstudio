@@ -29,6 +29,16 @@ ui_*.h
 Makefile*
 *build-*
 
+# Keep local Android builds and signing keys out of source control.
+*.apk
+*.apks
+*.aab
+*.jks
+*.keystore
+*.p12
+!/tests/fixtures/hello/hello.apk
+!/tests/fixtures/hello/hello.aab
+
 # Qt unit tests
 target_wrapper.*
 

@@ -10,7 +10,6 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QtCore/private/qzipreader_p.h>
-#include <QtCore/private/qzipwriter_p.h>
 
 class AssociationTests : public QObject
 {
@@ -107,8 +106,8 @@ private slots:
 
     void apkLaunch()
     {
-        const auto apk = qEnvironmentVariable("APKSTUDIO_TEST_APK");
-        if (apk.isEmpty()) QSKIP("Set APKSTUDIO_TEST_APK for the APK launch test.");
+        const auto apk = QFINDTESTDATA("fixtures/hello/hello.apk");
+        QVERIFY(!apk.isEmpty());
         QSettings().setValue("file_associations_offered", true);
         FileOpenHandler files({ apk });
         MainWindow w({ });
@@ -130,17 +129,14 @@ private slots:
     {
         QSettings().setValue("file_associations_offered", true);
         auto bundle = temp.filePath("Sample.AAB");
-        QZipWriter zip(bundle);
-        zip.addFile("BundleConfig.pb", QByteArray());
-        const auto apk = qEnvironmentVariable("APKSTUDIO_TEST_APK");
-        if (!apk.isEmpty()) {
-            QZipReader source(apk);
-            const auto dex = source.fileData("classes.dex");
-            QVERIFY(!dex.isEmpty());
-            zip.addFile("base/dex/classes.dex", dex);
-        }
-        zip.close();
-        QCOMPARE(zip.status(), QZipWriter::NoError);
+        QVERIFY(QFile::copy(QFINDTESTDATA("fixtures/hello/hello.aab"), bundle));
+        QZipReader archive(bundle);
+        QVERIFY(!archive.fileData("BundleConfig.pb").isEmpty());
+        QVERIFY(!archive.fileData("base/manifest/AndroidManifest.xml").isEmpty());
+        QVERIFY(!archive.fileData("base/resources.pb").isEmpty());
+        const auto dex = archive.fileData("base/dex/classes.dex");
+        QVERIFY(dex.startsWith("dex\n"));
+        QCOMPARE(dex, QZipReader(QFINDTESTDATA("fixtures/hello/hello.apk")).fileData("classes.dex"));
         FileOpenHandler files({ bundle });
         MainWindow w({ });
         w.show();
@@ -151,13 +147,11 @@ private slots:
         auto tree = tabs->currentWidget()->findChild<QTreeWidget *>();
         QVERIFY(tree);
         QTRY_VERIFY(tree->topLevelItemCount() > 0);
-        if (!apk.isEmpty()) {
-            const auto items = tree->findItems("classes.dex", Qt::MatchRecursive | Qt::MatchExactly);
-            QCOMPARE(items.size(), 1);
-            emit tree->itemActivated(items.first(), 0);
-            QCOMPARE(tabs->tabText(tabs->currentIndex()), "DEX");
-            QCOMPARE(tabs->currentWidget()->findChild<QComboBox *>()->currentText(), "base/dex/classes.dex");
-        }
+        const auto items = tree->findItems("classes.dex", Qt::MatchRecursive | Qt::MatchExactly);
+        QCOMPARE(items.size(), 1);
+        emit tree->itemActivated(items.first(), 0);
+        QCOMPARE(tabs->tabText(tabs->currentIndex()), "DEX");
+        QCOMPARE(tabs->currentWidget()->findChild<QComboBox *>()->currentText(), "base/dex/classes.dex");
         for (int i = 0; i < tabs->count(); ++i)
             if (tabs->isTabVisible(i))
                 QVERIFY(QStringList({ "Contents", "DEX", "Strings" }).contains(tabs->tabText(i)));

@@ -36,6 +36,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTabWidget>
+#include <QTableView>
 #include <QTabBar>
 #include <QScrollBar>
 #include <QStyleOptionToolButton>
@@ -190,8 +191,8 @@ private slots:
 
     void packagePages()
     {
-        auto file = qEnvironmentVariable("APKSTUDIO_TEST_APK");
-        if (file.isEmpty()) QSKIP("Provide an APK with resources and DEX classes");
+        auto file = QFINDTESTDATA("fixtures/hello/hello.apk");
+        QVERIFY(!file.isEmpty());
         QTabWidget tabs;
         auto pages = ApkAnalysis::addPages(&tabs);
         auto metadata = QJsonObject{{"dex",QJsonArray{"classes.dex"}}};
@@ -239,6 +240,95 @@ private slots:
         pages->select(file,metadata);
         pages->restore(state);
         QTRY_COMPARE(classes->currentIndex().row(),0);
+    }
+
+    void resourceManager()
+    {
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+        const auto fixture = QFileInfo(QFINDTESTDATA("fixtures/hello/AndroidManifest.xml")).dir();
+        for (const auto name : {"AndroidManifest.xml", "res/values/strings.xml", "res/values-es/strings.xml",
+                                "res/layout/main.xml", "res/drawable/ic_launcher.xml"}) {
+            const auto dest = project.filePath(name);
+            QVERIFY(QDir().mkpath(QFileInfo(dest).absolutePath()));
+            QVERIFY(QFile::copy(fixture.filePath(name), dest));
+        }
+        writeFile(project.filePath("apktool.yml"), "version: 3\n");
+        MainWindow window({});
+        window.show();
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, project.path())));
+        QAction *open = nullptr;
+        for (auto action : window.findChildren<QAction *>())
+            if (action->text().startsWith("Resource manager")) open = action;
+        QVERIFY(open);
+        bool inspected = false;
+        QTimer watcher;
+        connect(&watcher, &QTimer::timeout, &window, [&] {
+            auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            if (auto box = qobject_cast<QMessageBox *>(dialog)) {
+                if (auto discard = box->button(QMessageBox::Discard)) discard->click();
+                else { box->reject(); QFAIL("Unexpected resource manager prompt"); }
+                return;
+            }
+            if (dialog->objectName() != "ResourceManager") return;
+            watcher.stop();
+            auto close = qScopeGuard([&] { dialog->reject(); watcher.start(); });
+            auto tabs = dialog->findChild<QTabWidget *>();
+            QVERIFY(tabs);
+            QCOMPARE(tabs->count(), 3);
+            auto table = qobject_cast<QTableView *>(tabs->widget(0));
+            QVERIFY(table);
+            auto grid = table->model();
+            QCOMPARE(grid->rowCount(), 4);
+            QCOMPARE(grid->columnCount(), 3);
+            QLineEdit *filter = nullptr;
+            for (auto edit : dialog->findChildren<QLineEdit *>())
+                if (edit->placeholderText().startsWith("Filter resource")) filter = edit;
+            QPushButton *apply = nullptr;
+            for (auto button : dialog->findChildren<QPushButton *>())
+                if (button->text() == "Apply") apply = button;
+            QVERIFY(filter && apply && !apply->isEnabled());
+            filter->setText("Toques");
+            // Filtering is debounced. Wait for the visible rows rather than sleeping.
+            const auto visibleCount = [&] {
+                int count = 0;
+                for (int i = 0; i < grid->rowCount(); ++i)
+                    if (!table->isRowHidden(i)) ++count;
+                return count;
+            };
+            QTRY_COMPARE(visibleCount(), 1);
+            for (int i = 0; i < grid->rowCount(); ++i) {
+                if (table->isRowHidden(i)) continue;
+                const auto key = grid->index(i, 0);
+                QCOMPARE(key.data().toString(), "count");
+                QVERIFY(!grid->setData(key, "illegal"));
+                const auto cell = grid->index(i, 2);
+                const auto original = cell.data();
+                QVERIFY(grid->setData(cell, "missing placeholder"));
+                QVERIFY(cell.data(Qt::ToolTipRole).toString().contains("Check format placeholders"));
+                QVERIFY(apply->isEnabled());
+                QVERIFY(grid->setData(cell, original));
+                QVERIFY(!apply->isEnabled());
+            }
+            filter->clear();
+            tabs->setCurrentIndex(1);
+            auto colors = qobject_cast<QTableView *>(tabs->currentWidget());
+            QVERIFY(colors);
+            QCOMPARE(colors->model()->rowCount(), 1);
+            const auto accent = colors->model()->index(0, 1);
+            QCOMPARE(accent.data(Qt::DecorationRole).value<QColor>(), QColor("#176944"));
+            QVERIFY(colors->model()->setData(accent, "#FFFFFF"));
+            QVERIFY(apply->isEnabled());
+            inspected = true;
+        });
+        watcher.start(20);
+        open->trigger();
+        watcher.stop();
+        QVERIFY(inspected);
+        QFile values(project.filePath("res/values/strings.xml"));
+        QVERIFY(values.open(QIODevice::ReadOnly));
+        QVERIFY(values.readAll().contains("#176944"));
     }
 
     void customization()
