@@ -1,0 +1,14 @@
+---
+layout: null
+---
+{% assign guides = site.pages | where: 'layout', 'guide' | sort: 'order' %}
+[
+{% for item in guides %}
+  {
+    "title": {{ item.title | jsonify }},
+    "url": {{ item.url | relative_url | jsonify }},
+    "description": {{ item.description | jsonify }},
+    "body": {{ item.content | markdownify | jsonify }}
+  }{% unless forloop.last %},{% endunless %}
+{% endfor %}
+]

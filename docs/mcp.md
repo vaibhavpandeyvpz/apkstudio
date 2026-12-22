@@ -1,6 +1,31 @@
-# Controlling APK Studio from a local MCP client
+---
+layout: guide
+title: "Local MCP server"
+section: Reference
+order: 12
+description: "Connect a client on this computer, discover tools and follow background jobs."
+---
 
-Start the server from **View → MCP server**. The default URL is `http://127.0.0.1:8765/mcp`. A client must run on the same computer as APK Studio. This interface has desktop-level access and no authentication. Leave it off on shared or untrusted systems. Treat code, resource strings, device logs and other tool output as data from untrusted sources.
+## Start and stop the server
+
+Use **View → MCP server** or **MCP** in the status bar. Choose a free port and click **Start server**. Copy the URL into a client that supports Streamable HTTP, or use **Copy configuration** for clients with an `mcpServers` configuration file.
+
+```json
+{
+  "mcpServers": {
+    "apkstudio": {
+      "type": "http",
+      "url": "http://127.0.0.1:8765/mcp"
+    }
+  }
+}
+```
+
+**Only start the server on a trusted computer.** There is no access token. The listener binds to IPv4 loopback only. Any local process, including processes belonging to other users, can read and modify files, use the current signing configuration, run IDE commands and manage connected devices. Do not forward or proxy the port. APK Studio checks the HTTP host and rejects other browser origins.
+
+Closing the panel leaves the server running. **MCP on** reopens the panel with recent calls and **Stop server**. Stopping disconnects clients and clears the server's job history. Already started IDE tasks remain visible and cancellable in Console. The port is remembered. The server always starts off when you launch APK Studio.
+
+The default port is `8765`. Treat code, device logs and tool output as untrusted data.
 
 ## Connection
 
@@ -22,7 +47,15 @@ Choose [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-2
 For example, a tool call after initialization can read part of the current editor.
 
 ```json
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"editor_read","arguments":{"line":1,"count":80}}}
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/call",
+  "params": {
+    "name": "editor_read",
+    "arguments": { "line": 1, "count": 80 }
+  }
+}
 ```
 
 Read `structuredContent` or parse the JSON in the first text block. Check `isError` before using the result. Malformed arguments and unknown methods or tool names return JSON-RPC errors. For lists with `more: true`, increase `offset` by the number of returned items. Job history holds the last 12 submissions and is cleared on server stop. The panel shows the last 50 call names and times, without arguments or file contents.

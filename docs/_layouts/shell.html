@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title | escape }} · APK Studio</title>
+  <meta name="description" content="{{ page.description | escape }}">
+  <meta property="og:image" content="{{ '/assets/screenshot.png' | absolute_url }}">
+  <link rel="canonical" href="{{ page.url | absolute_url }}">
+  <link rel="icon" href="{{ '/assets/icon.png' | relative_url }}">
+  <script>
+    try {
+      const theme = localStorage.getItem('apkstudio-theme')
+      if (theme) document.documentElement.dataset.theme = theme
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="{{ '/assets/site.css' | relative_url }}">
+  <script src="{{ '/assets/site.js' | relative_url }}" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 1a11 11 0 0 0-3.48 21.43c.55.1.75-.24.75-.53v-2.04c-3.06.67-3.7-1.3-3.7-1.3-.5-1.28-1.22-1.62-1.22-1.62-1-.68.08-.67.08-.67 1.1.08 1.68 1.13 1.68 1.13.98 1.69 2.58 1.2 3.21.92.1-.71.39-1.2.7-1.47-2.44-.28-5.01-1.22-5.01-5.44 0-1.2.43-2.18 1.13-2.95-.11-.28-.49-1.4.11-2.91 0 0 .93-.3 3.03 1.13A10.5 10.5 0 0 1 12 6.3c.93 0 1.86.13 2.74.38 2.1-1.43 3.02-1.13 3.02-1.13.6 1.51.22 2.63.11 2.91.71.77 1.14 1.75 1.14 2.95 0 4.23-2.58 5.16-5.03 5.43.4.34.75 1.01.75 2.04v3.02c0 .29.2.64.76.53A11 11 0 0 0 12 1Z"/></symbol>
+    <symbol id="start" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm0 20V12l9-5m-9 5L3 7m4.5-2.5 9 5"/></symbol>
+    <symbol id="editor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M8 9v11"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6q-5-3-10-1v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+  </svg>
+  <header>
+    <nav class="wrap bar" aria-label="Primary">
+      <a class="brand" href="{{ '/' | relative_url }}"><img alt="" src="{{ '/assets/icon.png' | relative_url }}" width="38" height="38">APK Studio</a>
+      <a class="navlink" href="{{ '/#documentation' | relative_url }}">Documentation</a>
+      <a class="navlink" href="{{ site.repo }}/releases">Releases</a>
+      <button id="open-search" aria-label="Search docs" aria-keyshortcuts="/" hidden>
+        <svg aria-hidden="true"><use href="#search"/></svg><span>Search docs</span><kbd aria-hidden="true">/</kbd>
+      </button>
+      <button id="theme" hidden aria-label="Toggle dark theme"><svg aria-hidden="true"><use href="#moon"/></svg></button>
+      <a href="{{ site.repo }}" class="github" aria-label="APK Studio on GitHub"><svg aria-hidden="true"><use href="#github"/></svg></a>
+    </nav>
+  </header>
+  {{ content }}
+  <footer class="wrap">
+    <span>APK Studio · <a href="{{ '/about.html' | relative_url }}">LGPL v3.0</a></span>
+    <a href="{{ '/#documentation' | relative_url }}">Documentation</a>
+    <a href="{{ site.repo }}/issues">Report an issue</a>
+    <a href="{{ site.repo }}">GitHub ↗</a>
+  </footer>
+  <dialog id="finder" aria-label="Search documentation" data-index="{{ '/search.json' | relative_url }}">
+    <div class="query">
+      <svg aria-hidden="true"><use href="#search"/></svg>
+      <input type="search" placeholder="Search documentation" aria-label="Search documentation" autofocus>
+      <button aria-label="Esc to close search">Esc</button>
+    </div>
+    <div id="matches"></div>
+    <div id="count" role="status"></div>
+  </dialog>
+</body>
+</html>

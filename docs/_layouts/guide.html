@@ -1,0 +1,38 @@
+---
+layout: shell
+---
+{% assign guides = site.pages | where: 'layout', 'guide' | sort: 'order' %}
+{% assign groups = guides | group_by: 'section' %}
+<div class="wrap manual">
+  <aside>
+    <details id="contents" open>
+      <summary>Documentation</summary>
+      <nav aria-label="Documentation">
+        {% for group in groups %}
+        <h2>{{ group.name }}</h2>
+        {% for item in group.items %}
+        <a href="{{ item.url | relative_url }}"{% if item.url == page.url %} aria-current="page"{% endif %}>{{ item.title }}</a>
+        {% endfor %}
+        {% endfor %}
+      </nav>
+    </details>
+  </aside>
+  <main id="main">
+    <p class="crumb"><a href="{{ '/#documentation' | relative_url }}">Docs</a> / {{ page.section }}</p>
+    <h1>{{ page.title }}</h1>
+    <p class="subtitle">{{ page.description }}</p>
+    <article>{{ content | replace: '<pre>', '<pre tabindex="0">' }}</article>
+    <nav class="pager" aria-label="Adjacent guides">
+      {% for item in guides %}
+        {% if item.url == page.url %}
+          {% assign before = forloop.index0 | minus: 1 %}
+          {% assign prev = guides[before] %}
+          {% assign next = guides[forloop.index] %}
+          {% unless forloop.first %}<a href="{{ prev.url | relative_url }}"><small>← Previous</small>{{ prev.title }}</a>{% endunless %}
+          {% if next %}<a class="next" href="{{ next.url | relative_url }}"><small>Next →</small>{{ next.title }}</a>{% endif %}
+        {% endif %}
+      {% endfor %}
+    </nav>
+  </main>
+  <nav id="toc" aria-label="On this page" hidden><h2>On this page</h2></nav>
+</div>

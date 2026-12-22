@@ -1,8 +1,14 @@
-# Testing APK Studio
+---
+layout: guide
+title: "Testing"
+section: Development
+order: 15
+description: "Run the regression suite, check coverage and regenerate the Android fixtures."
+---
 
 ## Run locally
 
-Install Qt with Qt Test and the components listed in the [build instructions](../README.md#building). Keep the Qt runtime and its platform plugins on the search path. Run from the repository root.
+Install Qt with Qt Test and the components listed in the [build instructions](source.html). Keep the Qt runtime and its platform plugins on the search path. Run from the repository root.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
@@ -14,7 +20,7 @@ Use `ctest --test-dir build -C Release -N` to list test entries. Each Qt test ex
 
 ## Integration dependencies
 
-The basic tests use the checked-in [Studio Hello fixtures](../tests/fixtures/hello). To include all tool integrations, set these variables before running CTest.
+The basic tests use the checked-in [Studio Hello fixtures](https://github.com/vaibhavpandeyvpz/apkstudio/tree/master/tests/fixtures/hello). To include all tool integrations, set these variables before running CTest.
 
 | Variable | Value |
 | --- | --- |
@@ -24,7 +30,7 @@ The basic tests use the checked-in [Studio Hello fixtures](../tests/fixtures/hel
 | `APKSTUDIO_SIGNER` | Absolute path to the signing tool JAR |
 | `APKSTUDIO_MCP_SDK` | Absolute path to the installed Node.js MCP SDK package, with Node.js on PATH |
 
-[CI](../.github/workflows/ci.yml) installs the SDK dependencies and [checks the tool downloads](../tests/prepare-ci.mjs) against SHA-256 digests. It runs all CTest entries on each OS, fails on an empty suite or skipped Qt cases, and uploads JUnit XML and the CTest log. The separate [release workflow](../.github/workflows/cd.yml) builds with testing disabled.
+[CI](https://github.com/vaibhavpandeyvpz/apkstudio/blob/master/.github/workflows/ci.yml) installs the SDK dependencies and [checks the tool downloads](https://github.com/vaibhavpandeyvpz/apkstudio/blob/master/tests/prepare-ci.mjs) against SHA-256 digests. It runs all CTest entries on each OS, fails on an empty suite or skipped Qt cases, and uploads JUnit XML and the CTest log. The separate [release workflow](https://github.com/vaibhavpandeyvpz/apkstudio/blob/master/.github/workflows/cd.yml) builds with testing disabled.
 
 ## Test coverage
 
@@ -40,11 +46,11 @@ The basic tests use the checked-in [Studio Hello fixtures](../tests/fixtures/hel
 
 To measure application line coverage with GCC, add `-DAPKSTUDIO_COVERAGE=ON` to the test configuration in a fresh build directory. After CTest, run the gcovr command from CI. The report covers C++ implementations under `sources/` compiled into ApkStudioCore. It excludes the entry point, platform Objective-C++, generated code and dependencies.
 
-Native OS dialogs, actual default-app registration, physical device and bootloader transitions, and remote tool updates still need separate validation. For opt-in live device transfers, follow [the MCP test instructions](mcp.md) with a disposable emulator and the signed test APK.
+Native OS dialogs, actual default-app registration, physical device and bootloader transitions, and remote tool updates still need separate validation. For opt-in live device transfers, follow [the MCP test instructions](mcp.html#verification) with a disposable emulator and the signed test APK.
 
 ## Regenerate the Android fixtures
 
-The [sample](../tests/fixtures/hello) is a standalone Android activity with a tap counter, a vector icon, a layout and English and Spanish strings. It requests no permissions. Its package is `studio.fixture.hello` and its version code is 7.
+The [sample](https://github.com/vaibhavpandeyvpz/apkstudio/tree/master/tests/fixtures/hello) is a standalone Android activity with a tap counter, a vector icon, a layout and English and Spanish strings. It requests no permissions. Its package is `studio.fixture.hello` and its version code is 7.
 
 Set `ANDROID_HOME` to an SDK with Android platform 36 and build tools 36.0.0. Put a JDK and Python 3.10 or newer on PATH. Supply [bundletool 1.18.3](https://github.com/google/bundletool/releases/tag/1.18.3) as the sole argument.
 

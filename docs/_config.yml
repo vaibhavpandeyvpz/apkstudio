@@ -1,0 +1,9 @@
+title: APK Studio
+url: https://vaibhavpandey.com
+baseurl: /apkstudio
+repository: vaibhavpandeyvpz/apkstudio
+repo: https://github.com/vaibhavpandeyvpz/apkstudio
+markdown: kramdown
+kramdown:
+  input: GFM
+  syntax_highlighter: none
