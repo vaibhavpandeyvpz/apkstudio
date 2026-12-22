@@ -106,6 +106,11 @@ set(SOURCES
     sources/manifest.cpp
     sources/manifest.h
     sources/mainwindow.cpp
+    sources/mcpserver.cpp
+    sources/studiomcp.cpp
+    sources/mcpworkspace.cpp
+    sources/mcppackages.cpp
+    sources/mcpdevices.cpp
     sources/workspace.cpp
     sources/tabs.cpp
     sources/tasks.cpp
@@ -159,6 +164,9 @@ set(HEADERS
     sources/keystoregeneratedialog.h
     sources/keystoregenerateworker.h
     sources/mainwindow.h
+    sources/mcpserver.h
+    sources/mcpschema.h
+    sources/studiomcp.h
     sources/processutils.h
     sources/searchmatch.h
     sources/searchpattern.h
@@ -220,6 +228,7 @@ target_link_libraries(ApkStudioCore PUBLIC
 
 # Compile definitions
 target_compile_definitions(ApkStudioCore PRIVATE
+    STUDIO_VERSION="${PROJECT_VERSION}"
     QT_VERSION_QT6
     GIT_BRANCH="${GIT_BRANCH}"
     GIT_COMMIT_FULL="${GIT_COMMIT_FULL}"
@@ -357,6 +366,10 @@ if(BUILD_TESTING)
     add_test(NAME ApplicationTests COMMAND ApplicationTests)
     set_tests_properties(ApplicationTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 
+    add_executable(McpTests tests/mcptests.cpp ${RESOURCES})
+    target_link_libraries(McpTests PRIVATE ApkStudioCore Qt6::Test)
+    add_test(NAME McpTests COMMAND McpTests)
+    set_tests_properties(McpTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 150)
     add_executable(EditorTests tests/editortests.cpp ${RESOURCES})
     target_link_libraries(EditorTests PRIVATE ApkStudioCore Qt6::Test)
     add_test(NAME EditorTests COMMAND EditorTests)

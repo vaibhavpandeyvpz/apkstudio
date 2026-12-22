@@ -58,6 +58,8 @@ protected:
     void dropEvent(QDropEvent *event) override;
 private:
     friend class FindInFilesDialog;
+    friend class StudioMcp;
+    class StudioMcp *m_Mcp = nullptr;
     QDockWidget *m_DockSearch;
     QDockWidget *m_DockOutline;
     QPointer<QWidget> m_PreviewTab;

@@ -53,6 +53,7 @@
 #include "toolupdates.h"
 #include "versionresolveworker.h"
 #include "mainwindow.h"
+#include "studiomcp.h"
 #include "devicemanager.h"
 #include "manifest.h"
 #include "settingsdialog.h"
@@ -150,6 +151,7 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
     tabifyDockWidget(m_DockConsole,m_DockLog);
     m_DockLog->hide();
     setupCustomization();
+    m_Mcp = new StudioMcp(this);
     const QVariant state = settings.value("dock_state");
     if (!state.isValid() || !restoreState(state.toByteArray(), 1)) {
         resizeDocks({m_DockProject}, {280}, Qt::Horizontal);
@@ -459,6 +461,8 @@ QMenuBar *MainWindow::buildMenuBar()
     project->addAction(tr("Framework cache..."), this, [this] {
         FrameworkDialog(apktoolMajor(), this).exec();
     });
+    view->addSeparator();
+    view->addAction(Studio::icon("code"), tr("MCP server…"), this, [this] { m_Mcp->show(); });
     auto help = menubar->addMenu(tr("&Help"));
     help->addAction(Studio::icon("info"), tr("About"), this, &MainWindow::handleActionAbout);
     help->addAction(Studio::icon("menu_book"), tr("Documentation"), this, &MainWindow::handleActionDocumentation);
@@ -592,6 +596,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         }
     }
     QSettings settings;
+    m_Mcp->stop();
     bool maximized = isMaximized();
     settings.setValue("app_maximized", maximized);
     if (!maximized) {
@@ -2269,6 +2274,7 @@ QWidget* MainWindow::findTabWidget(const QString& path)
 
 MainWindow::~MainWindow()
 {
+    m_Mcp->stop();
     if (m_Task) {
         m_Task->requestInterruption();
         m_Task->wait();

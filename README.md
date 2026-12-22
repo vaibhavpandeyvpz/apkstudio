@@ -250,6 +250,27 @@ Check the base and the splits appropriate for your device to install them togeth
 
 **File → Open DEX** creates a Smali workspace from one standalone DEX file. Edit the Smali and use **Build DEX** to write a new file. This workflow requires Apktool and Java.
 
+### Local MCP server
+
+Use **View → MCP server** or **MCP** in the status bar. Choose a free port and click **Start server**. Copy the URL into a client that supports Streamable HTTP, or use **Copy configuration** for clients with an `mcpServers` configuration file.
+
+```json
+{
+  "mcpServers": {
+    "apkstudio": {
+      "type": "http",
+      "url": "http://127.0.0.1:8765/mcp"
+    }
+  }
+}
+```
+
+**Only start the server on a trusted computer.** There is no access token. The listener binds to IPv4 loopback only. Any local process, including processes belonging to other users, can read and modify files, use the current signing configuration, run IDE commands and manage connected devices. Do not forward or proxy the port. APK Studio checks the HTTP host and rejects other browser origins.
+
+Closing the panel leaves the server running. **MCP on** reopens the panel with recent calls and **Stop server**. Stopping disconnects clients and clears the server's job history. Already started IDE tasks remain visible and cancellable in Console. The port is remembered. The server always starts off when you launch APK Studio.
+
+See the [MCP tool guide](docs/mcp.md) for discovery, example calls, background jobs, device operations and integration tests.
+
 ### Command line
 
 Use `ApkStudio --cli --help` for the full command list. On Windows use `ApkStudio-cli.exe` without the `--cli` prefix. Commands write JSON results to stdout, send progress and errors to stderr and return a nonzero status on failure. Choose new paths for exports.

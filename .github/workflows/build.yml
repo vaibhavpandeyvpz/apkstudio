@@ -115,11 +115,14 @@ jobs:
 
       - name: Configure CMake
         run: |
-          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 
       - name: Build
         run: |
           cmake --build build --config Release -j$(nproc)
+
+      - name: Test local MCP server
+        run: ctest --test-dir build -R '^McpTests$' --output-on-failure
 
       - name: Install
         run: |
