@@ -42,6 +42,7 @@
 #include "smalinavigationdialog.h"
 #include "findinfilesdialog.h"
 #include "hexedit.h"
+#include "imageviewerwidget.h"
 #include "mainwindow.h"
 #include "studio.h"
 #include "sourcecodeedit.h"
@@ -199,6 +200,98 @@ private slots:
         QVERIFY(defaultsValid);
         QVERIFY(conflictDetected);
         QVERIFY(!QSettings().contains("custom_keys"));
+    }
+
+    void broadSearchCannotApplyPartialResults()
+    {
+        QTemporaryDir dir;
+        writeFile(dir.filePath("large.txt"), QByteArray(100005, 'x'));
+        MainWindow window({});
+        FindInFilesDialog search(&window);
+        search.setSearchRoot(dir.path());
+        search.findLiteral("x");
+        search.showReplacement();
+        const auto limited = [&] {
+            for (auto label : search.findChildren<QLabel *>())
+                if (label->text().contains("Narrow the search")) return true;
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(limited(), 10000);
+        auto model = search.findChild<QTreeView *>()->model();
+        QCOMPARE(model->rowCount(model->index(0, 0)), 100000);
+        for (auto button : search.findChildren<QPushButton *>())
+            if (button->text() == "Replace checked") QVERIFY(!button->isEnabled());
+        search.findLiteral("xxxxx");
+        QTRY_COMPARE(model->rowCount(model->index(0, 0)), 20001);
+        QVERIFY(!limited());
+    }
+
+    void oversizedSearchFileIsReported()
+    {
+        QTemporaryDir dir;
+        QFile file(dir.filePath("oversized.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(QByteArray(4096, 'x')), 4096);
+        QVERIFY(file.resize(64 * 1024 * 1024 + 1));
+        file.close();
+        writeFile(dir.filePath("small.txt"), "x");
+        MainWindow window({});
+        FindInFilesDialog search(&window);
+        search.setSearchRoot(dir.path());
+        search.findLiteral("x");
+        const auto skipped = [&] {
+            for (auto label : search.findChildren<QLabel *>())
+                if (label->text().contains("64 MiB skipped: 1")) return true;
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(skipped(), 10000);
+        QCOMPARE(search.findChild<QTreeView *>()->model()->rowCount(), 1);
+    }
+
+    void imageZoomBounds()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("test.png");
+        QImage image(32, 16, QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QVERIFY(image.save(path));
+        ImageViewerWidget viewer;
+        QVERIFY(viewer.open(path));
+        for (int i = 0; i < 200; ++i) viewer.zoomIn();
+        QVERIFY(viewer.widget()->width() <= 32 * 64);
+        for (int i = 0; i < 400; ++i) viewer.zoomOut();
+        QVERIFY(viewer.widget()->width() >= 16);
+        viewer.zoomReset();
+        QCOMPARE(viewer.widget()->size(), image.size());
+    }
+
+    void damagedTextPreservesBytes()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("text.xml");
+        writeFile(path, "clean");
+        SourceCodeEdit editor;
+        QVERIFY(editor.open(path));
+        auto bytes = QByteArray(5000, 'x') + char(0xff);
+        writeFile(path, bytes);
+        QVERIFY(!editor.reload());
+        QCOMPARE(editor.toPlainText(), "clean");
+        MainWindow window({});
+        window.openFile(path);
+        auto hex = qobject_cast<HexEdit *>(window.findTabWidget(path));
+        QVERIFY(hex);
+        QVERIFY(hex->save());
+        QFile file(path);
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(), bytes);
+        file.close();
+        bytes[4900] = '\0';
+        writeFile(path, bytes);
+        QVERIFY(!editor.reload());
+        QVERIFY(hex->open(path));
+        QVERIFY(hex->save());
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(), bytes);
     }
 
     void sourceNavigationAndRegisterHints()
@@ -585,6 +678,15 @@ private slots:
             args = dialog.options().decodeArguments;
             QVERIFY(args.contains("--only-manifest"));
             QVERIFY(!args.contains("--keep-broken-res") && !args.contains("--res-resolve-mode"));
+        }
+    }
+
+    void tearDownPendingUpdate()
+    {
+        using Tool = ToolDownloadWorker;
+        for (int i = 0; i < 3; ++i) {
+            ToolDownloadDialog dialog({Tool::Apktool}, nullptr, {{Tool::Apktool, {"3.0.0", {}, {}}}});
+            // Destroy the dialog before its worker has delivered a result.
         }
     }
 

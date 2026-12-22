@@ -56,6 +56,7 @@ ToolDownloadDialog::ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType>
     m_Skip->hide();
     connect(m_Retry, &QPushButton::clicked, this, &ToolDownloadDialog::startNextDownload);
     connect(m_Skip, &QPushButton::clicked, this, [this] {
+        if (m_CurrentThread || m_CurrentToolIndex >= m_Tools.size()) return;
         m_Skipped << getToolName(m_Tools.at(m_CurrentToolIndex));
         ++m_CurrentToolIndex;
         startNextDownload();
@@ -79,8 +80,20 @@ ToolDownloadDialog::ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType>
     startNextDownload();
 }
 
+ToolDownloadDialog::~ToolDownloadDialog()
+{
+    // A parent closing during an update can bypass the normal reject handler.
+    if (m_CurrentThread && m_CurrentThread->isRunning()) {
+        m_CurrentThread->requestInterruption();
+        emit cancelRequested();
+        m_CurrentThread->quit();
+        m_CurrentThread->wait();
+    }
+}
+
 void ToolDownloadDialog::startNextDownload()
 {
+    if (m_CurrentThread) return;
     if (m_Cancelled || m_CurrentToolIndex >= m_Tools.size()) {
         if (!m_Cancelled && m_Success) {
             m_StatusLabel->setText(tr("All tools downloaded successfully!"));
@@ -144,7 +157,7 @@ void ToolDownloadDialog::startNextDownload()
 
 void ToolDownloadDialog::handleProgress(int percentage, const QString &message)
 {
-    if (m_Cancelled) return;
+    if (m_Cancelled || m_CurrentToolIndex >= m_Tools.size()) return;
     
     // Calculate overall progress across all tools
     int toolProgress = (m_CurrentToolIndex * 100) + percentage;
@@ -159,7 +172,7 @@ void ToolDownloadDialog::handleProgress(int percentage, const QString &message)
 
 void ToolDownloadDialog::handleFinished(const QString &path)
 {
-    if (m_Cancelled) return;
+    if (m_Cancelled || m_CurrentToolIndex >= m_Tools.size()) return;
     
     m_DownloadedPaths.append(path);
     m_CurrentToolIndex++;
@@ -181,7 +194,7 @@ void ToolDownloadDialog::handleFinished(const QString &path)
 
 void ToolDownloadDialog::handleFailed(const QString &error)
 {
-    if (m_Cancelled) return;
+    if (m_Cancelled || m_CurrentToolIndex >= m_Tools.size()) return;
     
     QString toolName = getToolName(m_Tools[m_CurrentToolIndex]);
     m_StatusLabel->setText(tr("Failed to download %1: %2").arg(toolName, error));

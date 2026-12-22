@@ -17,7 +17,7 @@ QFuture<DeviceListWorker::Result> DeviceListWorker::query(bool details)
         if (adb.isEmpty()) {
             result.error = tr("Configure ADB in Settings → Binaries.");
         } else {
-            const auto process = ProcessUtils::runCommand(adb, {"devices", "-l"});
+            const auto process = ProcessUtils::runCommand(adb, {"devices", "-l"}, 15);
             if (process.code != 0) {
                 result.error = tr("Could not list devices. Check ADB in Settings.");
             } else {
@@ -37,6 +37,7 @@ QFuture<DeviceListWorker::Result> DeviceListWorker::query(bool details)
                     }
                     result.devices.append(device);
                 }
+                if (!header) result.error = tr("ADB returned an unreadable device list. Check the platform tools.");
             }
         }
         if (!task.isCanceled()) task.addResult(std::move(result));

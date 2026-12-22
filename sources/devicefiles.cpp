@@ -225,6 +225,8 @@ bool pullFile(const QString &adb, const QString &serial, const QString &remote, 
         if (output.write(bytes) != bytes.size()) return fail(output.errorString());
     }
     if (QThread::currentThread()->isInterruptionRequested()) return false;
+    if (input.error() != QFile::NoError || output.pos() != info.size())
+        return fail(QObject::tr("Transfer incomplete. The destination was left unchanged."));
     if (!output.commit()) return fail(output.errorString());
     emit ProcessOutput::instance()->commandOutput(QThread::currentThread(), {QObject::tr("Saved %1").arg(path)});
     return true;

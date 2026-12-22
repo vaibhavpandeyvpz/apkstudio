@@ -18,6 +18,9 @@ struct FileMatches {
     QString path;
     QByteArray snapshot;
     QList<SearchMatch> hits;
+    // A final result with no path reports limits reached during the search.
+    int oversized = 0;
+    bool truncated = false;
 };
 
 class FindInFilesDialog : public QWidget

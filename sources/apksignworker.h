@@ -10,6 +10,7 @@ public:
     explicit ApkSignWorker(const QString &apk, const QString &keystore = QString(), const QString &keystorePassword = QString(), const QString &alias = QString(), const QString &aliasPassword = QString(), const bool zipalign = true, QObject *parent = nullptr);
     bool sign();
     static bool signConfigured(const QString &path);
+    static bool signExisting(const QString &path, QString &error);
 private:
     QString m_Apk;
     QString m_Keystore;

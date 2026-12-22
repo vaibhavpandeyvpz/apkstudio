@@ -85,7 +85,9 @@ void MainWindow::checkDisk()
                     edit->document()->setModified(true);
                 }
             }
-            statusBar()->showMessage(state.isEmpty() ? tr("%1 is missing or unreadable. The open copy is preserved.").arg(name)
+            statusBar()->showMessage(!state.isEmpty() && !tabModified(widget)
+                ? tr("Cannot reload %1 in this editor. The open copy is preserved. Reopen to inspect the new format.").arg(name)
+                : state.isEmpty() ? tr("%1 is missing or unreadable. The open copy is preserved.").arg(name)
                 : tr("%1 changed on disk. Your edits are preserved. Use File → Reload from disk to discard them.").arg(name));
         }
     }
@@ -117,6 +119,7 @@ void MainWindow::reloadCurrent()
     }
     if (reloadWidget(widget, path)) {
         watchFile(path);
+        if (path.contains("/res/") && path.endsWith(".xml")) indexProjects();
         statusBar()->clearMessage();
     } else {
         QMessageBox::warning(this, tr("Reload from disk"), tr("Could not read %1.").arg(path));

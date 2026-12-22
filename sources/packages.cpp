@@ -1,4 +1,5 @@
 #include "packages.h"
+#include "adbinstallworker.h"
 #include "apkanalysis.h"
 #include "apkdecompileworker.h"
 #include "apkrecompileworker.h"
@@ -243,6 +244,7 @@ bool saveNew(const QString &path, const QByteArray &bytes, QString &error)
 
 bool unpack(const QString &archive, const QString &directory, QStringList &paths, QString &error)
 {
+    paths.clear();
     QZipReader zip(archive);
     qint64 total = 0;
     QSet<QString> names;
@@ -265,10 +267,14 @@ bool unpack(const QString &archive, const QString &directory, QStringList &paths
 
 bool load(const QStringList &paths, QList<Part> &parts, const ToolTask::Progress &progress, QString &error)
 {
+    parts.clear();
     for (const auto &path : paths) {
         progress(0, QString("Inspecting %1 of %2…").arg(parts.size()+1).arg(paths.size()));
         Part part;
-        if (cancelled() || !inspect(path, part, error)) return false;
+        if (cancelled() || !inspect(path, part, error)) {
+            parts.clear();
+            return false;
+        }
         parts << part;
     }
     return !parts.isEmpty() || fail(error, "Choose at least one APK.");
@@ -296,7 +302,11 @@ bool install(const QString &serial, const QList<Part> &parts, QString &error)
     if (!error.isEmpty()) return false;
     QStringList args{"-s", serial, parts.size() == 1 ? "install" : "install-multiple", "-r"};
     for (const auto &part : parts) args << part.path;
-    return ProcessUtils::runCommand(ProcessUtils::adbExe(), args).code == 0 || fail(error, "Installation failed. See Console.");
+    const auto adb = ProcessUtils::adbExe();
+    if (adb.isEmpty()) return fail(error, "ADB is unavailable. Check Settings → Binaries.");
+    const auto result = ProcessUtils::runCommand(adb, args);
+    if (AdbInstallWorker::succeeded(result)) return true;
+    return fail(error, AdbInstallWorker::failureMessage(result));
 }
 
 static QString currentUser(const QString &serial, QString &error)
@@ -333,7 +343,11 @@ bool apps(const QString &serial, bool system, QList<Installed> &rows, QString &e
             || output.contains("Unknown option")) {
         if (!capture(ProcessUtils::adbExe(), args, output, error)) return false;
     }
-    rows.append(parseAppList(output, system, user));
+    const auto parsed = parseAppList(output, system, user);
+    if (!output.isEmpty() && parsed.isEmpty())
+        return fail(error, "Could not read the device package list. " + output.left(240));
+    rows.append(parsed);
+    error.clear();
     return true;
 }
 
@@ -364,6 +378,7 @@ void applyAppMetadata(QList<Installed> &rows, const QString &output)
 
 bool inventory(const QString &serial, QList<Installed> &rows, QString &error)
 {
+    rows.clear();
     if (!apps(serial, false, rows, error) || !apps(serial, true, rows, error)) return false;
     if (rows.isEmpty()) return true;
     QString output;
@@ -388,6 +403,7 @@ bool inventory(const QString &serial, QList<Installed> &rows, QString &error)
 Part appDetails(const QString &serial, const Installed &app, QString &error)
 {
     Part result;
+    error.clear();
     QStringList paths;
     if (!devicePaths(serial, app.package, paths, error, app.user)) return result;
     const auto adb = ProcessUtils::adbExe();
@@ -402,6 +418,9 @@ Part appDetails(const QString &serial, const Installed &app, QString &error)
         QString ignored;
         if (capture(adb, {"-s", serial, "pull", app.path, apk}, ignored, error)) inspect(apk, result, error, false);
     }
+    if (!temp.isValid()) error = temp.errorString();
+    else if (!paths.contains(app.path)) error = "The installed APK changed. Refresh the app list.";
+    else if (size.toLongLong() > 96 * 1024 * 1024) error = "Preview skipped for base APKs larger than 96 MiB.";
     result.details.insert("paths", QJsonArray::fromStringList(paths));
     if (!size.isEmpty()) result.details.insert("bytes", size.toLongLong());
     return result;
@@ -409,6 +428,7 @@ Part appDetails(const QString &serial, const Installed &app, QString &error)
 
 bool devicePaths(const QString &serial, const QString &package, QStringList &paths, QString &error, const QString &profile)
 {
+    paths.clear();
     if (serial.isEmpty() || !validId(package)) return fail(error, "Choose a device and valid package name.");
     QString output;
     const auto user = currentUser(serial, error);
@@ -499,7 +519,7 @@ bool decodeDex(const QString &input, const QString &folder, QString &error)
     DecompileOptions options;
     options.resources = false;
     const auto project = stage.filePath("workspace");
-    if (zip.status() != QZipWriter::NoError || !ApkDecompileWorker(wrapper, project, options).decompile()
+    if (dex.error() != QFile::NoError || zip.status() != QZipWriter::NoError || !ApkDecompileWorker(wrapper, project, options).decompile()
         || !QDir(project + "/smali").exists()) return fail(error, "DEX disassembly failed. Check Java and Apktool.");
     if (!saveNew(project + "/.apkstudio-dex", QFileInfo(input).fileName().toUtf8(), error)) return false;
     return QDir().rename(project, folder) || fail(error, "Could not save the DEX workspace.");
@@ -511,7 +531,8 @@ bool buildDex(const QString &folder, const QString &output, QString &error)
         return fail(error, "Choose a DEX workspace and a new .dex output.");
     QTemporaryDir work;
     QString apk;
-    if (!work.isValid() || !ApkRecompileWorker::build(folder, {"-o", work.filePath("Dex.apk")}, apk, error)) return false;
+    if (!work.isValid()) return fail(error, "Cannot create a temporary directory for the DEX build.");
+    if (!ApkRecompileWorker::build(folder, {"-o", work.filePath("Dex.apk")}, apk, error)) return false;
     QZipReader zip(apk);
     const auto bytes = zip.fileData("classes.dex");
     if (!bytes.startsWith("dex\n") || zip.count() != 1) return fail(error, "Expected exactly one DEX output.");

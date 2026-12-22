@@ -488,11 +488,12 @@ void MainWindow::installApk(const QString &path)
 void MainWindow::installOnDevice(const QString &path, const QString &device)
 {
     if (device.isEmpty() || !QFileInfo(path).isFile()) return;
-    startTask(tr("Installing APK on %1…").arg(device), {}, [path, device](const ToolTask::Progress &) {
-        return AdbInstallWorker(path, device).install();
-    }, [device](ToolTask::Result result) {
+    auto error = std::make_shared<QString>();
+    startTask(tr("Installing APK on %1…").arg(device), {}, [path, device, error](const ToolTask::Progress &) {
+        return AdbInstallWorker(path, device).install(error.get());
+    }, [device, error](ToolTask::Result result) {
         return result == ToolTask::Cancelled ? tr("Installation cancelled.")
-            : result == ToolTask::Succeeded ? tr("Installed on %1").arg(device) : tr("Installation failed. See Console.");
+            : result == ToolTask::Succeeded ? tr("Installed on %1").arg(device) : *error;
     });
 }
 

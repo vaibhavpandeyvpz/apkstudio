@@ -55,12 +55,17 @@ void ImageViewerWidget::zoomIn()
 
 void ImageViewerWidget::zoomInOut(const double f)
 {
-    m_Scale *= f;
-    m_Image->resize(m_Scale * m_Image->pixmap().size());
+    const auto size = m_Image->pixmap().size();
+    if (size.isEmpty()) return;
+    const auto longest = qMax(size.width(), size.height());
+    const auto next = qBound(qMin(1.0, 16.0 / longest), m_Scale * f, qMax(1.0, qMin(64.0, 32768.0 / longest)));
+    const auto factor = next / m_Scale;
+    m_Scale = next;
+    m_Image->resize((m_Scale * size).expandedTo(QSize(1, 1)));
     QScrollBar *hbar = horizontalScrollBar();
     QScrollBar *vbar = verticalScrollBar();
-    int hs = int(f * hbar->value() + ((f - 1) * hbar->pageStep() / 2));
-    int vs = int(f * vbar->value() + ((f - 1) * vbar->pageStep() / 2));
+    int hs = int(factor * hbar->value() + ((factor - 1) * hbar->pageStep() / 2));
+    int vs = int(factor * vbar->value() + ((factor - 1) * vbar->pageStep() / 2));
     hbar->setValue(hs);
     vbar->setValue(vs);
 }

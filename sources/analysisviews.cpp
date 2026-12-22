@@ -86,7 +86,8 @@ public:
         return orientation == Qt::Horizontal && role == Qt::DisplayRole ? headers.value(i) : QVariant();
     }
     QVariant data(const QModelIndex &idx, int role) const override {
-        if (!idx.isValid() || (role != Qt::DisplayRole && role != Qt::ToolTipRole)) return {};
+        if (!idx.isValid() || !cell || idx.row() >= rows.size() || idx.column() >= headers.size()
+            || (role != Qt::DisplayRole && role != Qt::ToolTipRole)) return {};
         auto text = cell(rows.at(idx.row()), idx.column());
         if (role == Qt::ToolTipRole) return text.left(1024).toHtmlEscaped();
         return text.left(1024).replace('\n', " ↵ ").replace('\r', ' ');
@@ -135,13 +136,13 @@ public:
         setVerticalScrollMode(ScrollPerPixel);
         header()->setStretchLastSection(true);
         connect(selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &idx) {
-            if (selected && idx.isValid()) selected(items->rows.at(idx.row()));
+            if (selected && idx.isValid() && idx.row() < items->rows.size()) selected(items->rows.at(idx.row()));
         });
         auto copy = new QShortcut(QKeySequence::Copy, this);
         copy->setContext(Qt::WidgetShortcut);
         connect(copy, &QShortcut::activated, this, [this] {
             auto i = currentIndex();
-            if (i.isValid()) QApplication::clipboard()->setText(items->cell(items->rows.at(i.row()), i.column()));
+            if (i.isValid() && row() >= 0) QApplication::clipboard()->setText(items->cell(row(), i.column()));
         });
     }
     int row() const { return items->rows.value(currentIndex().row(), -1); }
@@ -189,7 +190,7 @@ class Pages final : public QObject, public Inspector {
         auto watcher = new QFutureWatcher<T>(this);
         connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, done, revision = generation] {
             watcher->deleteLater();
-            if (generation == revision) done(watcher->result());
+            if (generation == revision && !watcher->isCanceled() && watcher->future().resultCount()) done(watcher->result());
         });
         watcher->setFuture(QtConcurrent::run(work));
     }
@@ -685,7 +686,9 @@ class Pages final : public QObject, public Inspector {
         };
         connect(uses,&QTreeView::activated,this,[this] {
             if (!data || uses->row() < 0 || strings->row() < 0) return;
-            const auto ref = data->uses.value(strings->row()).at(uses->row());
+            const auto refs = data->uses.value(strings->row());
+            if (uses->row() >= refs.size()) return;
+            const auto ref = refs.at(uses->row());
             const auto &m = data->definitions.at(ref.method);
             tabs->setCurrentWidget(codePage);
             classFilter->clear();
@@ -789,7 +792,7 @@ public:
         query->setText(s["query"].toString());
         dexFiles->setCurrentText(s["dex"].toString());
         tabs->setCurrentIndex(s["tab"].toInt());
-        if (!query->text().isEmpty() && tabs->currentWidget()->isAncestorOf(query)) query->returnPressed();
+        if (!query->text().isEmpty() && tabs->currentWidget() && tabs->currentWidget()->isAncestorOf(query)) query->returnPressed();
     }
 
     void select(const QString &file, const QJsonObject &details) override {

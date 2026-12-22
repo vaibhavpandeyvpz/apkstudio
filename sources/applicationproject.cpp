@@ -199,6 +199,11 @@ bool load(const QString &folder, Project &p, QString &error)
     p.root = QFileInfo(folder).canonicalFilePath();
     for (auto path : {manifestFile, yamlFile}) {
         if (!read(p.root, path, p.originals[path], error)) return false;
+        const auto &bytes = p.originals[path];
+        if (!bytes.isValidUtf8() || bytes.contains('\0')) {
+            error = QObject::tr("Cannot edit %1 without valid UTF-8 text.").arg(path);
+            return false;
+        }
     }
     const auto xml = QString::fromUtf8(p.originals.value(manifestFile));
     if (!parseXml(xml, p.manifest, error)) return false;
@@ -250,7 +255,15 @@ bool load(const QString &folder, Project &p, QString &error)
             QByteArray bytes;
             QList<Tag> tags;
             QString reason;
-            if (!read(p.root, path, bytes, reason) || !parseXml(QString::fromUtf8(bytes), tags, reason)) {
+            if (!read(p.root, path, bytes, reason)) {
+                p.warnings << path + " · " + reason;
+                continue;
+            }
+            if (!bytes.isValidUtf8() || bytes.contains('\0')) {
+                p.warnings << QObject::tr("Skipped %1 because it is not UTF-8 text.").arg(path);
+                continue;
+            }
+            if (!parseXml(QString::fromUtf8(bytes), tags, reason)) {
                 p.warnings << path + " · " + reason;
                 continue;
             }

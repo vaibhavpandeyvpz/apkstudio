@@ -62,7 +62,8 @@ bool SourceCodeEdit::reload()
         return false;
     }
     const auto bytes = file.readAll();
-    if (file.error() != QFile::NoError) {
+    if (file.error() != QFile::NoError || bytes.size() != file.size()
+            || !bytes.isValidUtf8() || bytes.contains('\0')) {
         return false;
     }
     const auto line = textCursor().blockNumber();

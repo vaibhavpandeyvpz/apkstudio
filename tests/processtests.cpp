@@ -11,6 +11,7 @@
 #include "apkdecompileworker.h"
 #include "apkrecompileworker.h"
 #include "adbinstallworker.h"
+#include "apksignworker.h"
 #include "devicelistworker.h"
 #include "deviceexplorer.h"
 #include "processutils.h"
@@ -89,6 +90,23 @@ private slots:
         }
         QCOMPARE(ApkAnalysis::decodeXml("<manifest/>", error), QString("<manifest/>"));
         QVERIFY(error.isEmpty());
+    }
+
+    void binaryXmlPrefersCompiledResource()
+    {
+        // The label has both a raw @string/title and a compiled string ID.
+        const auto manifest = QByteArray::fromHex(
+            "03000800 a0000000"
+            "01001c00 48000000 03000000 00000000 00010000 28000000 00000000"
+            "00000000 06000000 0e000000"
+            "030361707000 05056c6162656c00 0d0d40737472696e672f7469746c6500 0000"
+            "02011000 38000000 01000000 ffffffff ffffffff 00000000 14001400 01000000 00000000"
+            "ffffffff 01000000 02000000 08000001 0100027f"
+            "03011000 18000000 01000000 ffffffff ffffffff 00000000");
+        QString error;
+        const auto xml = ApkAnalysis::decodeXml(manifest, error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(xml.contains("label=\"@0x7f020001\""));
     }
 
     void dexBranchTargets()
@@ -391,16 +409,71 @@ private slots:
                  project.filePath("dist/" + QDir(project.path()).dirName() + ".apk"));
     }
 
+    void commandAndInstallFailures()
+    {
+        QSettings().setValue("java_heap", "invalid");
+        QCOMPARE(ProcessUtils::javaHeapSize(), 256);
+        const auto missing = ProcessUtils::runCommand({});
+        QVERIFY(missing.code != 0);
+        QVERIFY(!missing.error.isEmpty());
+        QVERIFY(!AdbInstallWorker::succeeded({0, {}, {"Performing Streamed Install"}}));
+        QVERIFY(!AdbInstallWorker::succeeded({0, {}, {"Failure [INSTALL_FAILED_INVALID_APK]"}}));
+        QVERIFY(!AdbInstallWorker::succeeded({1, {}, {"Success"}}));
+        QVERIFY(AdbInstallWorker::failureMessage({1, {}, {"Failure [INSTALL_FAILED_NO_MATCHING_ABIS]"}}).contains("CPU"));
+        QStringList paths{"previous.apk"};
+        QString reason;
+        QVERIFY(!Packages::devicePaths({}, {}, paths, reason));
+        QVERIFY(paths.isEmpty());
+        QVERIFY(AdbInstallWorker::succeeded({0, {}, {"Performing Streamed Install", "Success"}}));
+        QTemporaryDir dir;
+        const auto path = dir.filePath("missing");
+        QString output, error;
+        QVERIFY(!ApkRecompileWorker::build(path, {}, output, error));
+        QVERIFY(!ApkRecompileWorker::buildSigned(path, {}, [](int, const QString &) {}, output, error));
+        QVERIFY(!QFileInfo::exists(path));
+    }
+
+    void failedSigningPreservesOriginal()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto apk = dir.filePath("input.apk");
+        writeExecutable(apk, "original bytes");
+#ifdef Q_OS_WIN
+        const auto tool = dir.filePath("tool.cmd");
+        writeExecutable(tool, "@exit /b 1\r\n");
+#else
+        const auto tool = dir.filePath("tool");
+        writeExecutable(tool, "#!/bin/sh\nexit 1\n");
+#endif
+        QSettings().setValue("java_exe", tool);
+        QSettings().setValue("uas_jar", tool);
+        QObject context;
+        QString copy;
+        connect(ProcessOutput::instance(), &ProcessOutput::commandStarting, &context,
+                [&](const QString &, const QStringList &args) {
+            copy = args.value(args.indexOf("-a") + 1);
+            if (!copy.isEmpty() && copy != apk) writeExecutable(copy, "partial");
+        });
+        QString error;
+        QVERIFY(!ApkSignWorker::signExisting(apk, error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!copy.isEmpty() && copy != apk && !QFileInfo::exists(copy));
+        QFile file(apk);
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("original bytes"));
+    }
+
     void deployFreshOutput()
     {
         QTemporaryDir project;
         QVERIFY(project.isValid());
 #ifdef Q_OS_WIN
         const auto tool = project.filePath("tool.cmd");
-        writeExecutable(tool, "@echo off\r\nexit /b 0\r\n");
+        writeExecutable(tool, "@echo off\r\necho Success\r\nexit /b 0\r\n");
 #else
         const auto tool = project.filePath("tool");
-        writeExecutable(tool, "#!/bin/sh\nexit 0\n");
+        writeExecutable(tool, "#!/bin/sh\necho Success\nexit 0\n");
 #endif
         for (const auto key : {"java_exe", "apktool_jar", "uas_jar", "adb_exe"}) {
             QSettings().setValue(key, tool);

@@ -855,14 +855,12 @@ void MainWindow::handleActionContribute()
 
 void MainWindow::handleActionCopy()
 {
-    auto edit = activeEditor();
-    edit->copy();
+    if (auto edit = activeEditor()) edit->copy();
 }
 
 void MainWindow::handleActionCut()
 {
-    auto edit = activeEditor();
-    edit->cut();
+    if (auto edit = activeEditor(); edit && !edit->isReadOnly()) edit->cut();
 }
 
 void MainWindow::handleActionDocumentation()
@@ -885,8 +883,7 @@ void MainWindow::handleActionFile()
 
 void MainWindow::handleActionFind()
 {
-    auto edit = activeEditor();
-    openFindReplaceDialog(edit, false);
+    if (auto edit = activeEditor()) openFindReplaceDialog(edit, false);
 }
 
 void MainWindow::handleActionFindInFiles()
@@ -1072,7 +1069,8 @@ bool MainWindow::openMatch(const SearchMatch &match)
         return false;
     }
     const auto block = edit->document()->findBlockByNumber(match.lineNumber - 1);
-    if (!block.isValid() || block.text() != match.lineText) {
+    if (!block.isValid() || block.text() != match.lineText || match.matchStart < 0 || match.matchLength < 0
+            || match.matchStart > match.lineText.size() || match.matchLength > match.lineText.size() - match.matchStart) {
         return false;
     }
     QTextCursor cursor(block);
@@ -1183,14 +1181,14 @@ void MainWindow::handleActionQuit()
 void MainWindow::handleActionRedo()
 {
     auto edit = activeEditor();
+    if (!edit || edit->isReadOnly()) return;
     edit->editCursors(Qt::Key_Escape);
     edit->redo();
 }
 
 void MainWindow::handleActionReplace()
 {
-    auto edit = activeEditor();
-    openFindReplaceDialog(edit, true);
+    if (auto edit = activeEditor(); edit && !edit->isReadOnly()) openFindReplaceDialog(edit, true);
 }
 
 void MainWindow::handleActionReportIssues()
@@ -1293,21 +1291,27 @@ void MainWindow::signApk(QString path)
     if (m_Task || !QFileInfo(path).isFile()) return;
     SigningConfigDialog options(this);
     if (options.exec() != QDialog::Accepted) return;
-    startTask(tr("Signing APK…"), projectForFile(path), [path](const ToolTask::Progress &) {
-        return ApkSignWorker::signConfigured(path);
-    }, [this, path](ToolTask::Result result) {
+    if (tabModified(findTabWidget(path))) {
+        QMessageBox::information(this, tr("Sign APK"), tr("Save your APK edits before signing."));
+        return;
+    }
+    auto error = std::make_shared<QString>();
+    startTask(tr("Signing APK…"), projectForFile(path), [path, error](const ToolTask::Progress &) {
+        return ApkSignWorker::signExisting(path, *error);
+    }, [this, path, error](ToolTask::Result result) {
         if (result == ToolTask::Succeeded) {
             refreshSignedFile(path);
             m_OutputPath = path;
         }
         return result == ToolTask::Cancelled ? tr("Signing cancelled.")
-            : result == ToolTask::Succeeded ? tr("Signing finished.") : tr("Signing failed. Check the keystore and alias.");
+            : result == ToolTask::Succeeded ? tr("Signing finished.") : *error;
     });
 }
 
 void MainWindow::handleActionUndo()
 {
     auto edit = activeEditor();
+    if (!edit || edit->isReadOnly()) return;
     edit->editCursors(Qt::Key_Escape);
     edit->undo();
 }
@@ -1400,7 +1404,9 @@ void MainWindow::handleFilesSelectionChanged(const QItemSelection &selected, con
         return;
     }
     
-    auto proxyIndex = selected.indexes().first();
+    const auto indexes = selected.indexes();
+    if (indexes.isEmpty()) return;
+    auto proxyIndex = indexes.first();
     if (!proxyIndex.isValid()) {
         return;
     }
@@ -1603,7 +1609,7 @@ void MainWindow::updateSaveAll()
     bool writable = false;
     for (int i = 0; i < m_TabEditors->count(); ++i) {
         auto widget = m_TabEditors->widget(i);
-        if (qobject_cast<SourceCodeEdit *>(widget) || qobject_cast<HexEdit *>(widget)) {
+        if (tabModified(widget)) {
             writable = true;
             break;
         }
@@ -1614,6 +1620,7 @@ void MainWindow::updateSaveAll()
 void MainWindow::removeTab(int index)
 {
     auto widget = m_TabEditors->widget(index);
+    if (!widget) return;
     const QString path = tabId(index);
     if (auto save = m_InspectorStates.take(widget); save && !widget->property("ephemeral").toBool())
         m_SavedInspections[path] = save();
@@ -1829,9 +1836,10 @@ void MainWindow::openFile(const QString &path)
             });
         }
         if (widget) bindEditor(editor);
-    } else {
-        tryOpen(new HexEdit(this));
     }
+    // Binary XML, invalid UTF-8 and unsupported image encodings must never
+    // round-trip through a lossy text conversion.
+    if (!widget) tryOpen(new HexEdit(this));
     if (!widget) {
         QMessageBox::warning(this, tr("Open file"), tr("Could not open %1.").arg(path));
         return;
@@ -1867,6 +1875,7 @@ void MainWindow::openFile(const QString &path)
             item->setText(title);
             if (modified) keepTab(widget);
             updateTab(widget);
+            updateSaveAll();
         }
     };
     if (auto edit = qobject_cast<SourceCodeEdit *>(widget)) {
@@ -1903,6 +1912,10 @@ void MainWindow::openFindReplaceDialog(QPlainTextEdit *edit, const bool replace)
 
 void MainWindow::openProject(const QString &path, const bool last)
 {
+    if (path.isEmpty() || !QFileInfo(path).isDir() || !QFileInfo(path).isReadable()) {
+        statusBar()->showMessage(tr("Project folder is missing or unreadable. %1").arg(path), 6000);
+        return;
+    }
     const QString folder = QFileInfo(path).absoluteFilePath();
     // Clear search boxes when opening a new project
     if (m_SearchFiles) {
@@ -2005,6 +2018,7 @@ bool MainWindow::saveTab(int i)
     auto widget = m_TabEditors->widget(i);
     auto edit = qobject_cast<SourceCodeEdit *>(widget);
     auto hex = qobject_cast<HexEdit *>(widget);
+    if ((!edit && !hex) || (edit && edit->isReadOnly())) return false;
     const auto path = m_TabEditors->tabToolTip(i);
     if (!m_TaskFolder.isEmpty() && path.startsWith(m_TaskFolder + '/')) {
         statusBar()->showMessage(tr("Edits are preserved. Save after the active task finishes."), 5000);

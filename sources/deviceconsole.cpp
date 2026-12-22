@@ -373,7 +373,7 @@ void DeviceConsole::details(QWidget *owner, const QString &serial, bool capture)
     connect(p,&QProcess::finished,dialog,[=](int code) {
         auto bytes = p->readAllStandardOutput();
         QImage image;
-        if (code || bytes.isEmpty() || (capture && !image.loadFromData(bytes,"PNG"))) {
+        if (code || p->exitStatus() != QProcess::NormalExit || bytes.isEmpty() || (capture && !image.loadFromData(bytes,"PNG"))) {
             status->setText(tr("Device request failed. ")+QString::fromUtf8(p->readAllStandardError()));
         } else if (capture) {
             status->setPixmap(QPixmap::fromImage(image.scaled(700,520,Qt::KeepAspectRatio,Qt::SmoothTransformation)));
@@ -409,7 +409,10 @@ void DeviceConsole::record(QWidget *owner, const QString &serial)
     const auto path = QFileDialog::getSaveFileName(owner,tr("Record device screen"),"screen.mp4","Video (*.mp4)");
     if (path.isEmpty()) return;
     QTemporaryDir tmp;
-    if (!tmp.isValid()) return;
+    if (!tmp.isValid()) {
+        QMessageBox::warning(owner, tr("Screen recording"), tmp.errorString());
+        return;
+    }
     const auto local = tmp.filePath("video.mp4");
     const auto remote = "/sdcard/apkstudio-" + QUuid::createUuid().toString(QUuid::Id128) + ".mp4";
     const auto adb = ProcessUtils::adbExe();
@@ -446,7 +449,7 @@ void DeviceConsole::record(QWidget *owner, const QString &serial)
             auto bytes = in.read(1024*1024);
             if (bytes.isEmpty() || out.write(bytes)!=bytes.size()) return false;
         }
-        return out.commit();
+        return in.error() == QFile::NoError && out.pos() == in.size() && out.commit();
     },false);
     if (result!=ToolTask::Succeeded) {
         QMessageBox::warning(owner,tr("Screen recording"),tr("Could not save the recording. Check %1 on the device.\n%2")

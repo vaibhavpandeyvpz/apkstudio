@@ -58,13 +58,17 @@ Terminal::Terminal(std::function<QString()> directory) : m_Directory(std::move(d
             return;
         }
         const auto command = m_Input->text();
+        const auto bytes = command.toLocal8Bit() + '\n';
+        if (m_Shell.write(bytes) != bytes.size()) {
+            writeOutput(tr("Could not send the command. Restart the shell and try again.\n"));
+            return;
+        }
         if (!command.isEmpty() && (m_History.isEmpty() || m_History.last() != command)) {
             m_History << command;
         }
         m_Index = m_History.size();
         m_Input->clear();
         writeOutput("> " + command + '\n');
-        m_Shell.write(command.toLocal8Bit() + '\n');
     });
 }
 

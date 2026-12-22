@@ -126,8 +126,12 @@ QString binaryXml(const QByteArray &bytes)
             for (int i = 0; i < count; ++i, pos += size) {
                 const auto ns = str(pos);
                 const auto key = str(pos + 4);
-                const auto v = node.u32(pos + 8) != 0xffffffff ? str(pos + 8)
-                    : value(pool, node.u8(pos + 15), node.u32(pos + 16));
+                // Rebuilt manifests can also store a raw @type/name alongside the
+                // compiled reference. Use its ID for resource lookup and navigation.
+                const auto type = node.u8(pos + 15);
+                const bool reference = type == 1 || type == 7;
+                const auto v = !reference && node.u32(pos + 8) != 0xffffffff ? str(pos + 8)
+                    : value(pool, type, node.u32(pos + 16));
                 if (ns.isEmpty()) xml.writeAttribute(key, v);
                 else xml.writeAttribute(ns, key, v);
                 require(text.size() < 16 * 1024 * 1024);

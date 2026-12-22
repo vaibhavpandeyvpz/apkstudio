@@ -494,7 +494,7 @@ bool SourceCodeEdit::isTextFile(const QString &path)
     }
     // Original APK resources can contain binary XML with a text extension.
     QFile file(path);
-    return !file.open(QIODevice::ReadOnly) || !file.peek(4096).contains('\0');
+    return file.open(QIODevice::ReadOnly) && !file.peek(4096).contains('\0');
 }
 
 bool SourceCodeEdit::open(const QString &path)
@@ -504,7 +504,8 @@ bool SourceCodeEdit::open(const QString &path)
         return false;
     }
     const QByteArray bytes = file.readAll();
-    if (file.error() != QFileDevice::NoError) {
+    if (file.error() != QFileDevice::NoError || bytes.size() != file.size()
+            || !bytes.isValidUtf8() || bytes.contains('\0')) {
         return false;
     }
     m_Crlf = bytes.contains("\r\n");

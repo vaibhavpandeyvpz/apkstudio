@@ -65,11 +65,28 @@ int Packages::cli(QStringList args)
             result.insert("output", args[1]);
             if (cmd == "dex-open") return decodeDex(args[0], args[1], error);
             if (cmd == "dex-build") return buildDex(args[0], args[1], error);
-            if (cmd == "decode") return ApkDecompileWorker(args[0], args[1], {}).decompile();
+            if (cmd == "decode") {
+                if (!QFileInfo(args[0]).isFile() || !QFileInfo(args[0]).isReadable())
+                    error = "Cannot read input APK: " + args[0];
+                else if (ProcessUtils::javaExe().isEmpty() || ProcessUtils::apktoolJar().isEmpty())
+                    error = "Configure Java and Apktool before decoding an APK.";
+                else if (ApkDecompileWorker(args[0], args[1], {}).decompile())
+                    return true;
+                else
+                    error = "Could not decode " + args[0] + " into " + args[1] + ". Check the APK and output directory.";
+                return false;
+            }
             QTemporaryDir temp(QFileInfo(args[1]).dir().filePath(".extract-XXXXXX"));
             QStringList paths;
-            if (!temp.isValid() || !unpack(args[0], temp.path(), paths, error)
-                || !QDir().rename(temp.path(), args[1])) return false;
+            if (!temp.isValid()) {
+                error = temp.errorString();
+                return false;
+            }
+            if (!unpack(args[0], temp.path(), paths, error)) return false;
+            if (!QDir().rename(temp.path(), args[1])) {
+                error = "Cannot move extracted APKs to " + args[1];
+                return false;
+            }
             temp.setAutoRemove(false);
             return true;
         }
@@ -81,7 +98,11 @@ int Packages::cli(QStringList args)
                 const QDir dir(args.first());
                 for (const auto &name : dir.entryList({"*.apk"}, QDir::Files | QDir::NoSymLinks)) paths << dir.filePath(name);
             } else if (args.size() == 1 && !args.first().endsWith(".apk", Qt::CaseInsensitive)) {
-                if (!temp.isValid() || !unpack(args.first(), temp.path(), paths, error)) return false;
+                if (!temp.isValid()) {
+                    error = temp.errorString();
+                    return false;
+                }
+                if (!unpack(args.first(), temp.path(), paths, error)) return false;
             } else paths = args;
             QList<Part> parts;
             if (!load(paths, parts, progress, error)) return false;

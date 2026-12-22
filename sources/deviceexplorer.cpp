@@ -278,7 +278,8 @@ void DeviceExplorer::readFolder(const QString &folder, QTreeWidgetItem *parent)
         const auto data = reader->readAllStandardOutput();
         const auto entries = DeviceFs::parse(data);
         const auto error = QString::fromUtf8(reader->readAllStandardError()).trimmed();
-        if (entries.isEmpty() && (code != 0 || !error.isEmpty() || !data.isEmpty())) {
+        if (code != 0 || reader->exitStatus() != QProcess::NormalExit || reader->property("timeout").toBool()
+            || (entries.isEmpty() && (!error.isEmpty() || !data.isEmpty()))) {
             if (parent) {
                 parent->setExpanded(false);
                 parent->setData(0, Loaded, false);
@@ -335,6 +336,7 @@ void DeviceExplorer::readFolder(const QString &folder, QTreeWidgetItem *parent)
     });
     connect(reader, &QProcess::finished, reader, &QObject::deleteLater);
     QTimer::singleShot(12000, reader, [reader] {
+        if (reader->state() == QProcess::NotRunning) return;
         reader->setProperty("timeout", true);
         reader->kill();
     });
@@ -382,6 +384,7 @@ void DeviceExplorer::changeEntry(QAction *action)
 {
     const auto device = m_Device;
     const bool create = action == m_New;
+    if (!create && m_Tree->selectedItems().size() != 1) return;
     const auto source = create ? destination() : paths().value(0);
     if (source.isEmpty()) return;
     QString command, title;

@@ -61,6 +61,21 @@ private slots:
         QVERIFY2(load(root, project, error), qPrintable(error));
     }
 
+    void damagedTextIsNeverRewritten()
+    {
+        const auto strings = root + "/res/values/text.xml";
+        const auto invalid = bytes(strings).replace("ABC", QByteArray(1, char(0xff)));
+        QVERIFY(write(strings, invalid));
+        QVERIFY(load(root, project, error));
+        QVERIFY(!project.warnings.isEmpty());
+        QVERIFY(!project.originals.contains("res/values/text.xml"));
+        const auto manifest = root + "/AndroidManifest.xml";
+        QVERIFY(write(manifest, bytes(manifest).replace("Main", QByteArray(1, char(0xff)))));
+        QVERIFY(!load(root, project, error));
+        QVERIFY(error.contains("UTF-8"));
+        QCOMPARE(bytes(strings), invalid);
+    }
+
     void resourcesAndRestore()
     {
         QCOMPARE(project.label(), "ABC");

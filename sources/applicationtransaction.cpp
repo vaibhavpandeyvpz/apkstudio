@@ -84,8 +84,8 @@ bool read(const QString &root, const QString &path, QByteArray &bytes, QString &
         return false;
     }
     bytes = file.readAll();
-    if (file.error() == QFile::NoError) return true;
-    error = file.errorString();
+    if (file.error() == QFile::NoError && bytes.size() == file.size()) return true;
+    error = QObject::tr("Could not read the complete file. %1").arg(path);
     return false;
 }
 
@@ -178,7 +178,16 @@ bool apply(const QList<Plan> &plans, QString &error)
             error = QObject::tr("Cannot read the previous application backup.");
             goto rollback;
         }
-        previous.insert(backup.fileName(), backup.isOpen() ? backup.readAll() : QByteArray());
+        if (backup.isOpen()) {
+            const auto contents = backup.readAll();
+            if (backup.error() != QFile::NoError || contents.size() != backup.size()) {
+                error = QObject::tr("Could not read the complete application backup.");
+                goto rollback;
+            }
+            previous.insert(backup.fileName(), contents);
+        } else {
+            previous.insert(backup.fileName(), QByteArray());
+        }
         backup.close();
         if (!save(backup.fileName(), journal(plan))) {
             error = QObject::tr("Cannot save the backup. No project files were changed.");

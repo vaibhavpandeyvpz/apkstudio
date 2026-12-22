@@ -207,7 +207,7 @@ void MainWindow::quickSwitch()
     auto list = new QListWidget;
     layout->addWidget(list);
     dialog.resize(540,410);
-    QList<QWidget *> targets;
+    QList<QPointer<QWidget>> targets;
     auto add = [&](QWidget *widget) {
         if (!widget || targets.contains(widget)) return;
         int i = m_TabEditors->indexOf(widget);
@@ -223,12 +223,20 @@ void MainWindow::quickSwitch()
     for (auto file : std::as_const(m_RecentTabs)) add(findTabWidget(file));
     for (int i=0; i<m_TabEditors->count(); ++i) add(m_TabEditors->widget(i));
     for (auto panel : findChildren<QDockWidget *>()) add(panel);
+    if (targets.isEmpty()) return;
     list->setCurrentRow(m_TabEditors->count()>1 ? 1 : 0);
     auto next = new QShortcut(QKeySequence(Qt::CTRL|Qt::Key_Tab),&dialog);
     connect(next,&QShortcut::activated,list,[list] {list->setCurrentRow((list->currentRow()+1)%list->count());});
     connect(list,&QListWidget::itemActivated,&dialog,&QDialog::accept);
     if (dialog.exec()!=QDialog::Accepted || list->currentRow()<0) return;
-    auto w = targets.at(list->currentRow());
-    if (auto dock = qobject_cast<QDockWidget *>(w)) { dock->show(); dock->raise(); dock->widget()->setFocus(); }
-    else { m_TabEditors->setCurrentWidget(w); w->setFocus(); }
+    const auto w = targets.value(list->currentRow());
+    if (!w) return;
+    if (auto dock = qobject_cast<QDockWidget *>(w.data())) {
+        dock->show();
+        dock->raise();
+        if (dock->widget()) dock->widget()->setFocus();
+    } else if (m_TabEditors->indexOf(w) >= 0) {
+        m_TabEditors->setCurrentWidget(w);
+        w->setFocus();
+    }
 }

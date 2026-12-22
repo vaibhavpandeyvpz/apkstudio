@@ -16,6 +16,7 @@ class ToolDownloadDialog : public QDialog
 public:
     explicit ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType> &tools, QWidget *parent = nullptr,
         const QMap<ToolDownloadWorker::ToolType, ToolDownloadWorker::Release> &releases = {});
+    ~ToolDownloadDialog() override;
     QList<QString> downloadedPaths() const { return m_DownloadedPaths; }
     bool wasSuccessful() const { return m_Success; }
 

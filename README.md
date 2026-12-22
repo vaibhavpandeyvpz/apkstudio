@@ -113,7 +113,9 @@ Drag a tool window by its title to dock it on another edge or group it with anot
 
 Right-click in **Project** to create a file, rename it or move it to the trash. Unmodified tabs reload after an external change. If you have local edits, APK Studio preserves them and asks before overwriting a different disk version.
 
-The **Find in files** panel groups matches by file as you type. Use the arrow keys to preview a match in the editor and Enter to open it. In **Replace in files**, select a match to preview its line and uncheck files or individual matches to exclude them. Replacement text is literal even with a regular expression search. **Replace checked** saves closed files after confirmation. Open tabs keep the replacements as unsaved edits with one undo step per file.
+The **Find in files** panel groups matches by file as you type. Use the arrow keys to preview a match in the editor and Enter to open it. In **Replace in files**, select a match to preview its line and uncheck files or individual matches to exclude them. Replacement text is literal even with a regular expression search. **Replace checked** saves closed files after confirmation. Open tabs keep the replacements as unsaved edits with one undo step per file. Search skips closed files over 64 MiB and reports how many it skipped. It stops at 100,000 matches or 32 million characters of matching lines. If results are incomplete, narrow the search before replacing.
+
+Text files containing invalid UTF-8 or embedded NUL bytes open in the hex editor. If an open text file becomes unreadable or changes to binary data on disk, the editor keeps the open copy and warns you.
 
 **Terminal** runs a persistent, line-oriented shell. Use Up and Down for command history. Ctrl+C in the input with no selection stops the shell. **Restart** starts a session in the selected project folder. Full-screen terminal programs require an external terminal.
 

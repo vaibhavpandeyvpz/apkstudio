@@ -222,8 +222,9 @@ void MainWindow::populateInspector(QWidget *host, const QList<Packages::Part> &p
     };
     layout->addWidget(tabs, 1);
     connect(entries, &QTreeWidget::currentItemChanged, host, [=](QTreeWidgetItem *item) {
-        if (!item) return;
-        const auto &part = parts.at(entries->indexOfTopLevelItem(item));
+        const auto row = entries->indexOfTopLevelItem(item);
+        if (row < 0 || row >= parts.size()) return;
+        const auto &part = parts.at(row);
         const auto data = part.details;
         explorer->select(part.path, data);
         const auto value = [&](const QString &key) { return data.value(key).toString(); };
@@ -292,6 +293,7 @@ void MainWindow::populateInspector(QWidget *host, const QList<Packages::Part> &p
     connect(save, &QPushButton::clicked, host, [=] {
         QString error;
         const auto chosen = selected();
+        if (chosen.isEmpty()) return;
         const auto folder = destination(host, chosen.first().package);
         if (folder.isEmpty()) return;
         if (run(host, tr("Export APKs"), [&](const ToolTask::Progress &) {
@@ -323,6 +325,7 @@ void MainWindow::populateInspector(QWidget *host, const QList<Packages::Part> &p
     connect(merge, &QPushButton::clicked, host, [=] {
         QString error;
         const auto chosen = selected();
+        if (chosen.size() < 2) return;
         const auto output = QFileDialog::getSaveFileName(host, tr("Save new signed APK"),
             chosen.first().package + "-merged.apk", tr("Android packages (*.apk)"));
         if (output.isEmpty()) return;
@@ -352,8 +355,9 @@ void MainWindow::populateInspector(QWidget *host, const QList<Packages::Part> &p
         window->show();
     });
     connect(open, &QPushButton::clicked, host, [=] {
-        if (!entries->currentItem()) return;
-        const auto &part = parts.at(entries->indexOfTopLevelItem(entries->currentItem()));
+        const auto row = entries->indexOfTopLevelItem(entries->currentItem());
+        if (row < 0 || row >= parts.size()) return;
+        const auto &part = parts.at(row);
         QString path = part.path;
         if (copyFirst) {
             path = QFileDialog::getSaveFileName(this, tr("Save APK before opening"), part.name, tr("Android package (*.apk)"));
@@ -586,7 +590,12 @@ private:
                                                                                    : tr("%1 APKs").arg(paths.size()));
             const auto size = part.size;
             if (size > 0) info << tr("Base %1").arg(locale().formattedDataSize(size));
-            subtitle->setToolTip(paths.join("\n").toHtmlEscaped());
+            auto details = paths;
+            if (!part.error.isEmpty()) {
+                if (!paths.isEmpty()) info << tr("Preview unavailable");
+                details.prepend(part.error);
+            }
+            subtitle->setToolTip(details.join("\n").toHtmlEscaped());
         }
         subtitle->setText(info.join("   ·   "));
     }
@@ -605,7 +614,7 @@ private:
                 const auto name = part.details.value("name").toString();
                 const auto pixmap = appIcon(part.icon, this);
                 previews.insert(id, {name, pixmap, part.details.value("paths").toVariant().toStringList(),
-                                     part.details.value("bytes").toInteger()});
+                                     part.details.value("bytes").toInteger(), part.details.value("previewError").toString()});
                 for (auto item : tree->findItems(id, Qt::MatchExactly)) {
                     item->setText(5, name);
                     item->setToolTip(5, name.toHtmlEscaped());
@@ -616,7 +625,9 @@ private:
         });
         watcher->setFuture(QtConcurrent::run([device = serial, app] {
             QString error;
-            return Packages::appDetails(device, app, error);
+            auto part = Packages::appDetails(device, app, error);
+            if (!error.isEmpty()) part.details.insert("previewError", error);
+            return part;
         }));
     }
 
@@ -679,6 +690,7 @@ private:
         QPixmap icon;
         QStringList paths;
         qint64 size;
+        QString error;
     };
     QHash<QString, Preview> previews;
     QTimer delay;

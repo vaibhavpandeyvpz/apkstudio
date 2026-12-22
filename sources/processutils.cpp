@@ -139,7 +139,8 @@ QString ProcessUtils::javaExe()
 int ProcessUtils::javaHeapSize()
 {
     QSettings settings;
-    return settings.value("java_heap", 256).toInt();
+    const int heap = settings.value("java_heap", 256).toInt();
+    return heap >= 10 && heap <= 65535 ? heap : 256;
 }
 
 ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &args, const int timeout, QProcessEnvironment env)
@@ -150,6 +151,13 @@ ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &ar
     auto interrupted = [] { return QThread::currentThread()->isInterruptionRequested(); };
     if (interrupted()) {
         return {ProcessResult::Cancelled, {}, {}};
+    }
+    if (exe.trimmed().isEmpty() || timeout <= 0) {
+        ProcessResult failure;
+        failure.error << (exe.trimmed().isEmpty() ? QObject::tr("No executable configured. Check Settings → Binaries.")
+                                                   : QObject::tr("Invalid command timeout."));
+        ProcessOutput::instance()->emitCommandFinished(failure);
+        return failure;
     }
     ProcessOutput::instance()->emitCommandStarting(exe, redactSensitiveArguments(args));
     QProcess process;
@@ -245,8 +253,11 @@ ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &ar
             process.kill();
             process.waitForFinished(5000);
             result.code = interrupted() ? ProcessResult::Cancelled : -2;
+            result.error << (result.code == ProcessResult::Cancelled ? QObject::tr("Command cancelled.")
+                : QObject::tr("Command timed out after %1 seconds.").arg(timeout));
         } else {
             result.code = process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
+            if (process.exitStatus() == QProcess::CrashExit) result.error << QObject::tr("Command stopped unexpectedly.");
         }
 #ifdef Q_OS_WIN
         if (job) {

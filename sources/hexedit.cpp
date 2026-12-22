@@ -1,4 +1,7 @@
 #include <QSaveFile>
+#include <QFile>
+#include <limits>
+#include <QHexView/model/buffer/qmemorybuffer.h>
 #include <QVBoxLayout>
 #include "hexedit.h"
 
@@ -23,11 +26,14 @@ bool HexEdit::isModified() const
 
 bool HexEdit::open(const QString &path)
 {
-    auto document = QHexDocument::fromFile(path);
-    if (!document) {
-        return false;
-    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > std::numeric_limits<int>::max()) return false;
+    const auto bytes = file.readAll();
+    if (file.error() != QFile::NoError || bytes.size() != file.size()) return false;
+    auto document = QHexDocument::fromMemory<QMemoryBuffer>(bytes);
+    auto previous = m_HexView->hexDocument();
     m_HexView->setDocument(document);
+    if (previous && previous->parent() == m_HexView) previous->deleteLater();
     m_FilePath = path;
     return true;
 }

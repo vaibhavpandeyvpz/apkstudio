@@ -124,6 +124,10 @@ bool ApkRecompileWorker::build(const QString &folder, const QStringList &argumen
     if (target.isEmpty()) {
         return false;
     }
+    if (!QFileInfo(folder).isDir()) {
+        error = tr("Project folder does not exist. %1").arg(folder);
+        return false;
+    }
     const QFileInfo file(target);
     if (file.isSymLink() || file.isDir() || !QDir().mkpath(file.absolutePath())) {
         error = tr("Cannot write the build output to %1.").arg(target);
@@ -157,7 +161,8 @@ bool ApkRecompileWorker::build(const QString &folder, const QStringList &argumen
             return false;
         }
     }
-    if (fresh.error() != QFile::NoError || QThread::currentThread()->isInterruptionRequested() || !destination.commit()) {
+    if (fresh.error() != QFile::NoError || destination.pos() != fresh.size()
+            || QThread::currentThread()->isInterruptionRequested() || !destination.commit()) {
         return false;
     }
     output = target;
@@ -176,8 +181,9 @@ bool ApkRecompileWorker::deploy(const QString &folder, const QStringList &argume
     }
     if (!buildSigned(folder, arguments, progress, output, error)) return false;
     progress(80, tr("Installing on %1...").arg(serial));
-    if (QThread::currentThread()->isInterruptionRequested() || !AdbInstallWorker(output, serial).install()) {
-        error = tr("Installation failed. The signed APK is in dist.");
+    if (QThread::currentThread()->isInterruptionRequested()) return false;
+    if (!AdbInstallWorker(output, serial).install(&error)) {
+        error += tr(" The signed APK is in dist.");
         return false;
     }
     return true;
@@ -200,7 +206,7 @@ QString ApkRecompileWorker::signedOutputPath(const QString &folder, const QStrin
     }
     const auto base = dist.filePath(QDir(folder).dirName() + "-signed");
     QString destination = base + ".apk";
-    for (int n = 2; QFileInfo::exists(destination); ++n) {
+    for (int n = 2; QFileInfo::exists(destination) || QFileInfo(destination).isSymLink(); ++n) {
         destination = base + QString("-%1.apk").arg(n);
     }
     return destination;
@@ -210,6 +216,10 @@ bool ApkRecompileWorker::buildSigned(const QString &folder, const QStringList &a
                                      const ToolTask::Progress &progress, QString &output, QString &error)
 {
     output.clear();
+    if (!QFileInfo(folder).isDir()) {
+        error = tr("Project folder does not exist. %1").arg(folder);
+        return false;
+    }
     const auto destination = signedOutputPath(folder, arguments, error);
     if (destination.isEmpty()) return false;
     const QDir dist = QFileInfo(destination).dir();

@@ -193,7 +193,7 @@ public:
             // tabs. Keep a similar gap for icon labels in either direction.
             int spacing = 0;
             if (tabs && !tabs->tabIcon(tabs->tabAt(rect.center())).isNull()) spacing = -2;
-            if (qobject_cast<const QPushButton *>(button) && !button->icon().isNull()) spacing = 2;
+            if (auto push = qobject_cast<const QPushButton *>(button); push && !push->icon().isNull()) spacing = 2;
             painter->save();
             painter->translate(widget->isRightToLeft() ? -spacing : spacing,
                                labelBaseline(metrics, iconCenter) - baseline);

@@ -79,8 +79,8 @@ void SplashWindow::handleVersionResolveFinished()
     mainWindow->show();
     // If APK file was passed via command line, automatically open decompile dialog
     if (!m_ApkFilePath.isEmpty()) {
-        QTimer::singleShot(100, [mainWindow, this]() {
-            mainWindow->openApkFile(m_ApkFilePath);
+        QTimer::singleShot(100, mainWindow, [mainWindow, path = m_ApkFilePath]() {
+            if (mainWindow->isVisible()) mainWindow->openApkFile(path);
         });
     }
     close();
