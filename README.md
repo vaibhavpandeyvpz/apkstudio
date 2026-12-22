@@ -84,7 +84,7 @@ Drag a tab to reorder it or drop it near an editor edge to split the view. Click
 | Alt+4 / Alt+5 / Alt+F12 | Toggle Console, Problems or Terminal |
 | Ctrl+, | Open Settings |
 
-On macOS use Command in place of Ctrl. Quick open supports fuzzy file names and prioritizes recent files. Start with `@` for symbols in this file, `#` for project Smali symbols, `:` followed by a line number to jump to that line, or `>` for commands. Use the arrow keys and Enter to choose a result, or Esc to cancel.
+On macOS use Command in place of Ctrl. Quick open supports fuzzy file names and prioritizes recent files. Click a scope above the search box to keep your query while switching between files, symbols, lines and commands. You can also start with `@` for symbols in this file, `#` for project Smali symbols, `:` followed by a line number to jump to that line, or `>` for commands. Use the arrow keys and Enter to choose a result, or Esc to cancel.
 
 Use **Settings → Appearance** to change the theme, font, density or whitespace display while files are open. Enable **Reduce motion** to disable animated scrolling and transitions. Select **Tools** in the status bar to check versions or configure paths.
 
@@ -107,7 +107,7 @@ Drag a tool window by its title to dock it on another edge or group it with anot
 - Click the left edge of the line number area to bookmark a line. Use the arrows to collapse or expand a section. Matching brackets highlight at the cursor. **View** controls indentation guides and the clickable minimap.
 - Use **View → Split right** or **Split below** to keep a file visible while you switch tabs. Both views of the same file share edits, undo history and folds. Choose **Close split** to return to one view.
 - Alt-click to add or remove cursors. Type, paste or delete at all cursors together. Press Esc to return to a single cursor.
-- Filter **Outline** to navigate the active document. Open **Problems** to check the selected project's Smali, XML and JSON files, including unsaved edits. Double-click a result to jump to the source.
+- Filter **Outline** to navigate the active document. Open **Problems** to check the selected project's Smali, XML and JSON files, including unsaved edits. Filter by file name or message and press Enter to open the selected problem, or double-click a result.
 
 ### Working with files
 

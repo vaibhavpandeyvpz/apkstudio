@@ -62,7 +62,7 @@ void MainWindow::applyCustomization()
         auto text = action->shortcut().toString(QKeySequence::NativeText);
         if (!text.isEmpty()) tip = tip.trimmed()+"  ("+text+")";
         action->setToolTip(tip);
-        if (action==m_ActionQuickOpen) action->setIconText(tr("Files and commands    %1").arg(text));
+        if (action == m_ActionQuickOpen) m_QuickButton->updateGeometry();
     }
     const auto hidden = settings.value("hidden_controls").toStringList();
     for (auto it=m_ToolItems.begin(); it!=m_ToolItems.end(); ++it) it.value()->setVisible(!hidden.contains("top/"+it.key()));

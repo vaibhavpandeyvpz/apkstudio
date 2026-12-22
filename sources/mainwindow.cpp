@@ -280,7 +280,7 @@ QMenuBar *MainWindow::buildMenuBar()
     auto menubar = new QMenuBar(this);
     auto file = menubar->addMenu(tr("&File"));
     m_ActionApk = file->addAction(Studio::icon("package_2"), tr("Open APK..."), Qt::CTRL | Qt::SHIFT | Qt::Key_N, this, &MainWindow::handleActionApk);
-    file->addAction(Studio::icon("info"), tr("Inspect APK or splits…"), this, [this] {
+    m_ActionInspect = file->addAction(Studio::icon("info"), tr("Inspect APK or splits…"), this, [this] {
         if (m_Task) return;
         const auto paths = QFileDialog::getOpenFileNames(this, tr("Inspect APK or splits"), {},
             tr("Android packages (*.apk *.apks *.xapk *.apkm)"));
@@ -744,6 +744,7 @@ void MainWindow::updateBuildActions()
         m_DeviceTarget->setEnabled(!m_Task);
         m_ActionSettings->setEnabled(!m_Task);
         m_ActionApk->setEnabled(!m_Task);
+        m_ActionInspect->setEnabled(!m_Task);
         m_ActionInstall->setEnabled(!m_Task && !selectedApk().isEmpty());
         m_ActionSign->setEnabled(!m_Task && !selectedApk().isEmpty());
         if (m_DockSearch->isVisible()) m_FindInFilesDialog->setSearchRoot(folder);
@@ -1390,8 +1391,12 @@ void MainWindow::handleCursorPositionChanged()
     m_StatusCursor->setVisible(edit && !m_StatusCursor->property("hiddenByUser").toBool());
     if (edit) {
         const auto cursor = edit->textCursor();
-        m_StatusCursor->setText(tr("Ln %1, Col %2").arg(cursor.blockNumber() + 1).arg(cursor.positionInBlock() + 1));
-        m_StatusType->setText(QFileInfo(edit->filePath()).suffix().toUpper() + "    UTF-8");
+        auto position = tr("Ln %1, Col %2").arg(cursor.blockNumber() + 1).arg(cursor.positionInBlock() + 1);
+        if (cursor.hasSelection()) position += tr("  ·  %1 selected").arg(cursor.selectionEnd() - cursor.selectionStart());
+        m_StatusCursor->setText(position);
+        m_StatusCursor->setAccessibleName(tr("Go to line, %1").arg(position));
+        const auto type = QFileInfo(edit->filePath()).suffix().toUpper();
+        m_StatusType->setText((type.isEmpty() ? tr("Text") : type) + "  ·  UTF-8");
     } else {
         m_StatusType->clear();
     }
@@ -1560,7 +1565,8 @@ void MainWindow::handleTabChanged(const int index)
         m_EditorConnections << connect(edit, &QPlainTextEdit::redoAvailable, m_ActionRedo, &QAction::setEnabled);
         m_EditorConnections << connect(edit, &QPlainTextEdit::undoAvailable, m_ActionUndo, &QAction::setEnabled);
         m_EditorConnections << connect(edit, &QPlainTextEdit::cursorPositionChanged, this, &MainWindow::handleCursorPositionChanged);
-        bool selected = !edit->textCursor().selection().isEmpty();
+        m_EditorConnections << connect(edit, &QPlainTextEdit::selectionChanged, this, &MainWindow::handleCursorPositionChanged);
+        bool selected = edit->textCursor().hasSelection();
         m_ActionCut->setEnabled(selected && !edit->isReadOnly());
         m_ActionCopy->setEnabled(selected);
         m_ActionPaste->setEnabled(edit->canPaste());

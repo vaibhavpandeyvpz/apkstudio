@@ -91,6 +91,8 @@ QDockWidget { background: @panel; }
 QWidget#DockBody, QWidget#DockTitle { background: @panel; }
 QWidget#DockTitle QToolButton, QWidget#Breadcrumb QToolButton { padding: 3px; }
 QWidget#DockTitle QLabel, QLabel[heading="true"] { font-weight: 600; }
+QLineEdit#ProblemFilter { padding: 3px 6px; }
+QLabel#ProblemStatus { background: @base; padding: 10px; border-top: 1px solid @edge; }
 QWidget#DockBody QTreeView, QWidget#DockBody QListView { background: @panel; border-color: transparent; }
 QWidget#DockBody QTreeView:focus, QWidget#DockBody QListView:focus { border-color: @accent; }
 QTabWidget#InspectorTabs::pane, QTabWidget#MethodTabs::pane { border: 0; }
@@ -103,11 +105,25 @@ QTabWidget#Editors > QTabBar::tab { padding: 9px 10px 5px; border-right: 1px sol
 QTabWidget#Editors > QTabBar::tab:hover { background: @hover; color: @text; }
 QTabWidget#Editors > QTabBar::tab:selected { color: @text; background: @base; border-bottom-color: @accent; }
 QTabWidget#Editors > QTabBar::tab:focus { border-bottom-color: @accent; }
+QFrame#DropHint { background: @dropOverlay; border: 2px dashed @accent; border-radius: 8px; }
+QLabel#DropLabel { background: @base; color: @text; border: 1px solid @accent; border-radius: 8px; padding: 18px 28px; }
 QWidget#Welcome, QWidget#EditorArea { background: @base; }
 QLabel[secondary="true"] { color: @muted; }
 QToolButton[launch="true"] { text-align: left; padding: 9px 12px; background: @panel; border-color: @edge; }
 QToolButton[launch="true"]:hover, QToolButton[launch="true"]:focus { background: @selection; border-color: @accent; }
+QToolButton#StartApk:enabled { background: @primary; border-color: @primary; color: @onPrimary; }
+QToolButton#StartApk:enabled:hover { background: @actionHover; }
+QToolButton#StartApk:enabled:focus { border-color: @text; }
+QWidget#WelcomeLinks { border-top: 1px solid @edge; }
+QWidget#WelcomeLinks QToolButton { color: @muted; padding: 5px 7px; }
+QWidget#WelcomeLinks QToolButton:hover, QWidget#WelcomeLinks QToolButton:focus { color: @text; }
 QListWidget#Recent { border-color: transparent; }
+QTabBar#QuickModes::tab { color: @muted; padding: 7px 12px; border-bottom: 2px solid transparent; }
+QTabBar#QuickModes::tab:hover { background: @hover; color: @text; }
+QTabBar#QuickModes::tab:selected { color: @text; border-bottom-color: @accent; }
+QLineEdit#QuickQuery { padding: 7px; }
+QDialog#QuickOpen QTreeWidget::item { padding: 6px 8px; border-radius: 0; }
+QLabel#QuickEmpty { background: @base; border: 1px solid @edge; border-radius: 5px; padding: 12px; }
 QListWidget#Recent:focus { border-color: @accent; }
 QWidget#Breadcrumb { background: @base; border-top: 1px solid @edge; }
 QWidget#Breadcrumb QLabel { color: @muted; }

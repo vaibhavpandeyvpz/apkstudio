@@ -95,7 +95,11 @@ public:
 
     QSize sizeHint() const override
     {
-        if (!property("selector").toBool()) return QToolButton::sizeHint();
+        if (!property("selector").toBool()) {
+            auto size = QToolButton::sizeHint();
+            if (toolButtonStyle() == Qt::ToolButtonTextBesideIcon) size.rwidth() += shortcutWidth();
+            return size;
+        }
         const int padding = popupMode() == MenuButtonPopup ? 13 : 9;
         const int h = qMax(fontMetrics().height() + 12, 32);
         return {padding * 2 + iconSize().width() + 6 + fontMetrics().horizontalAdvance(text()) + arrowWidth(), h};
@@ -125,13 +129,14 @@ public:
 
         const QFontMetricsF metrics(font(), painter.device());
         const int gap = 6;
-        const int width = size.width() + gap + qCeil(metrics.horizontalAdvance(text));
+        const int keys = shortcutWidth();
+        const int width = size.width() + gap + qCeil(metrics.horizontalAdvance(text)) + keys;
         const int left = property("launch").toBool() ? 13 : (rect().width() - arrow - width) / 2;
         const int center = height() / 2;
         QRect image(left, center - size.height() / 2, size.width(), size.height());
         image = QStyle::visualRect(layoutDirection(), rect(), image);
         const auto ink = option.palette.buttonText().color();
-        if (split) {
+        if (split || property("primary").toBool()) {
             auto glyph = icon.pixmap(size, devicePixelRatioF());
             QPainter tint(&glyph);
             tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
@@ -143,8 +148,20 @@ public:
                        isChecked() ? QIcon::On : QIcon::Off);
         }
         painter.setPen(ink);
-        const int x = isRightToLeft() ? rect().width() - left - width : left + size.width() + gap;
+        const int x = isRightToLeft() ? rect().width() - left - width + keys : left + size.width() + gap;
         painter.drawText(QPointF(x, labelBaseline(metrics, center)), text);
+        if (keys) {
+            const auto key = defaultAction()->shortcut().toString(QKeySequence::NativeText);
+            const int h = qMin(height() - 6, fontMetrics().height() + 4);
+            const QRect badge = QStyle::visualRect(layoutDirection(), rect(),
+                QRect(left + width - keys + 12, center - h / 2, keys - 12, h));
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(option.palette.mid().color());
+            painter.setBrush(option.palette.window());
+            painter.drawRoundedRect(badge, 4, 4);
+            painter.setPen(Studio::muted());
+            painter.drawText(QPointF(badge.x() + 5, labelBaseline(metrics, center)), key);
+        }
         if (!arrow) return;
         painter.setRenderHint(QPainter::Antialiasing);
         const int edge = isRightToLeft() ? arrow : rect().width() - arrow;
@@ -159,6 +176,12 @@ public:
         painter.drawPolyline(QPolygonF{{cx - 3.5, center - 1.5}, {cx, center + 2.0}, {cx + 3.5, center - 1.5}});
     }
 private:
+    int shortcutWidth() const
+    {
+        if (!property("showShortcut").toBool() || !defaultAction() || defaultAction()->shortcut().isEmpty()) return 0;
+        return 22 + fontMetrics().horizontalAdvance(defaultAction()->shortcut().toString(QKeySequence::NativeText));
+    }
+
     int arrowWidth() const
     {
         if (!property("selector").toBool() || !menu()) return 0;
@@ -411,6 +434,9 @@ void Studio::applyTheme(bool dark)
         {"@accent", dark ? green : "#006b39"}, {"@primary", dark ? green : "#00743d"},
         {"@onPrimary", dark ? "#092b19" : "#ffffff"}, {"@actionHover", dark ? "#62e69d" : "#005e32"}
     };
+    auto overlay = QColor(colors["@base"]);
+    overlay.setAlpha(212);
+    colors["@dropOverlay"] = overlay.name(QColor::HexArgb);
     const int accent = QSettings().value("accent").toInt();
     if (accent>0 && accent<=3) {
         const QColor tint = (dark ? QStringList{"","#aab6ff","#55dbc9","#ffca73"} :

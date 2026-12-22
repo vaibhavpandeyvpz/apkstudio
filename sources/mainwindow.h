@@ -54,6 +54,7 @@ protected:
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
     void dropEvent(QDropEvent *event) override;
 private:
     friend class FindInFilesDialog;
@@ -112,6 +113,8 @@ private:
     Terminal *m_Terminal;
     QListWidget *m_Outline;
     QTreeWidget *m_Problems;
+    QLineEdit *m_ProblemFilter;
+    QLabel *m_ProblemStatus;
     QLineEdit *m_OutlineFilter;
     QTimer m_ProblemDelay;
     struct CachedProblems {
@@ -168,6 +171,7 @@ private:
     void reloadCurrent();
     bool canOverwrite(const QString &path);
     QAction *m_ActionApk;
+    QAction *m_ActionInspect;
     QAction *m_ActionFolder;
     QAction *m_ActionFile;
     QAction *m_ActionQuickOpen;
@@ -196,6 +200,8 @@ private:
     QListWidget *m_Recent;
     QWidget *m_RecentPanel;
     QStackedWidget *m_CentralStack;
+    QFrame *m_DropHint;
+    QLabel *m_DropLabel;
     QDockWidget *m_DockProject;
     QDockWidget *m_DockFiles;
     QDockWidget *m_DockConsole;

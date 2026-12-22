@@ -7,10 +7,15 @@
 #include <algorithm>
 #include <QDir>
 #include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QStatusBar>
 #include <QHeaderView>
 #include <QMenuBar>
 #include <QMimeData>
+#include <QPainter>
+#include <QScrollArea>
 #include <QSettings>
+#include <QStyledItemDelegate>
 #include <QShortcut>
 #include <QTabBar>
 #include <QTreeWidgetItemIterator>
@@ -21,14 +26,56 @@ QString shortcut(QAction *action)
     return action->shortcut().toString(QKeySequence::NativeText);
 }
 
-void dockHeader(QDockWidget *dock, const QList<QAction *> &actions)
+class RecentProjectDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
+    {
+        return {0, option.fontMetrics.height() * 2 + 14};
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QStyleOptionViewItem row(option);
+        initStyleOption(&row, index);
+        const QString name = row.text;
+        const QString path = QDir::toNativeSeparators(index.data(Qt::UserRole).toString());
+        const auto icon = row.icon;
+        row.text.clear();
+        row.icon = {};
+        const auto style = row.widget ? row.widget->style() : QApplication::style();
+        style->drawControl(QStyle::CE_ItemViewItem, &row, painter, row.widget);
+        painter->save();
+        const auto bounds = row.rect;
+        const auto visual = [&](const QRect &rect) { return QStyle::visualRect(row.direction, bounds, rect); };
+        icon.paint(painter, visual(QRect(bounds.left()+10, bounds.center().y()-9, 20, 20)));
+        const int h = row.fontMetrics.height();
+        const QRect label(bounds.left()+42, bounds.top()+6, qMax(0, bounds.width()-52), h);
+        auto bold = row.font;
+        bold.setWeight(QFont::DemiBold);
+        painter->setFont(bold);
+        painter->setPen(row.palette.text().color());
+        painter->drawText(visual(label), Qt::AlignVCenter | Qt::AlignLeading,
+                          QFontMetrics(bold).elidedText(name, Qt::ElideMiddle, label.width()));
+        painter->setFont(row.font);
+        painter->setPen(Studio::muted());
+        painter->drawText(visual(label.translated(0, h+2)), Qt::AlignVCenter | Qt::AlignLeading,
+                          row.fontMetrics.elidedText(path, Qt::ElideMiddle, label.width()));
+        painter->restore();
+    }
+};
+
+void dockHeader(QDockWidget *dock, const QList<QAction *> &actions, QWidget *filter = nullptr)
 {
     auto title = new QWidget(dock);
     title->setObjectName("DockTitle");
     auto row = new QHBoxLayout(title);
     row->setContentsMargins(12, 5, 6, 3);
     row->setSpacing(2);
-    row->addWidget(new QLabel(dock->windowTitle(), title), 1);
+    row->addWidget(new QLabel(dock->windowTitle(), title), filter ? 2 : 1);
+    if (filter) row->addWidget(filter, 1);
     for (auto action : actions) {
         row->addWidget(Studio::button(action, title));
     }
@@ -99,9 +146,10 @@ void MainWindow::buildToolBars(QMenu *view)
     add(top, m_ActionForward);
     add(top, m_ActionProperties);
     spacer(top);
-    m_ActionQuickOpen->setIconText(tr("Files and commands    %1").arg(shortcut(m_ActionQuickOpen)));
+    m_ActionQuickOpen->setIconText(tr("Files and commands"));
     m_QuickButton = add(top, m_ActionQuickOpen, true);
     m_QuickButton->setObjectName("QuickAccess");
+    m_QuickButton->setProperty("showShortcut", true);
     spacer(top);
     m_ActionBuild->setToolTip(tr("Build the selected project (%1)").arg(shortcut(m_ActionBuild)));
     m_ActionSign->setIconText(tr("Sign"));
@@ -167,11 +215,11 @@ void MainWindow::buildToolBars(QMenu *view)
     dockHeader(m_DockProject, {m_ActionReveal, collapse});
     auto check = new QAction(Studio::icon("refresh"), tr("Refresh problems"), this);
     connect(check, &QAction::triggered, this, &MainWindow::refreshProblems);
-    dockHeader(m_DockProblems, {check});
+    dockHeader(m_DockProblems, {check}, m_ProblemFilter);
     dockHeader(m_DockSearch, {});
     dockHeader(m_DockOutline, {});
     focusPanel(m_DockOutline, m_OutlineFilter);
-    focusPanel(m_DockProblems, m_Problems);
+    focusPanel(m_DockProblems, m_ProblemFilter);
     dockHeader(m_DockDevices, {m_Devices->refreshAction(), m_Devices->settingsAction()});
     focusPanel(m_DockDevices, m_Devices);
     dockHeader(m_DockTerminal, {});
@@ -237,16 +285,30 @@ QWidget *MainWindow::buildCentralWidget()
     row->addStretch();
     layout->addWidget(trail);
     m_CentralStack->addWidget(area);
+    m_DropHint = new QFrame(m_CentralStack);
+    m_DropHint->setObjectName("DropHint");
+    m_DropHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_DropHint->hide();
+    auto overlay = new QVBoxLayout(m_DropHint);
+    m_DropLabel = new QLabel(m_DropHint);
+    m_DropLabel->setObjectName("DropLabel");
+    m_DropLabel->setTextFormat(Qt::RichText);
+    m_DropLabel->setAlignment(Qt::AlignCenter);
+    overlay->addWidget(m_DropLabel, 0, Qt::AlignCenter);
     return m_CentralStack;
 }
 
 QWidget *MainWindow::buildWelcome()
 {
-    auto welcome = new QWidget(this);
-    welcome->setObjectName("Welcome");
-    auto center = new QVBoxLayout(welcome);
-    auto body = new QWidget(welcome);
-    body->setMaximumWidth(570);
+    auto welcome = new QScrollArea(this);
+    welcome->setFrameShape(QFrame::NoFrame);
+    welcome->setWidgetResizable(true);
+    auto page = new QWidget;
+    page->setObjectName("Welcome");
+    welcome->setWidget(page);
+    auto center = new QVBoxLayout(page);
+    auto body = new QWidget(page);
+    body->setMaximumWidth(620);
     auto layout = new QVBoxLayout(body);
     layout->setSpacing(12);
     auto title = new QLabel(tr("APK Studio"), body);
@@ -262,20 +324,28 @@ QWidget *MainWindow::buildWelcome()
     symbol->setFocusPolicy(Qt::NoFocus);
     symbol->setObjectName("Brand");
     branding->addWidget(symbol);
-    branding->addWidget(title, 1);
+    auto identity = new QVBoxLayout;
+    identity->setSpacing(1);
+    identity->addWidget(title);
+    branding->addLayout(identity, 1);
     branding->setSpacing(14);
     layout->addLayout(branding);
-    auto intro = new QLabel(tr("Drop an APK here to decompile it, or open an existing project."), body);
+    auto intro = new QLabel(tr("Drop an APK, a DEX file or a project folder here."), body);
     intro->setProperty("secondary", true);
     intro->setWordWrap(true);
-    layout->addWidget(intro);
+    identity->addWidget(intro);
     layout->addSpacing(6);
     auto launch = new QHBoxLayout;
-    for (auto action : {m_ActionApk, m_ActionFolder, m_ActionFile}) {
+    m_ActionInspect->setIconText(tr("Inspect APK"));
+    m_ActionInspect->setToolTip(tr("Explore an APK or split packages without decompiling."));
+    for (auto action : {m_ActionApk, m_ActionInspect, m_ActionFolder}) {
         auto button = Studio::button(action, body, true);
         button->setProperty("launch", true);
         button->setIconSize(QSize(20, 20));
-        button->setText(action->text().remove("..."));
+        if (action == m_ActionApk) {
+            button->setObjectName("StartApk");
+            button->setProperty("primary", true);
+        }
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         launch->addWidget(button, 1);
     }
@@ -297,6 +367,10 @@ QWidget *MainWindow::buildWelcome()
     m_Recent = new QListWidget(body);
     m_Recent->setObjectName("Recent");
     m_Recent->setAccessibleName(label->text());
+    m_Recent->setItemDelegate(new RecentProjectDelegate(m_Recent));
+    m_Recent->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_Recent->setUniformItemSizes(true);
+    m_Recent->setSpacing(0);
     m_Recent->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_Recent->setTextElideMode(Qt::ElideMiddle);
     connect(m_Recent, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
@@ -310,16 +384,25 @@ QWidget *MainWindow::buildWelcome()
     recentLayout->addWidget(m_Recent);
     layout->addWidget(m_RecentPanel);
     refreshRecent();
-    auto tip = new QLabel(tr("Press %1 to search commands.").arg(
-        QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P).toString(QKeySequence::NativeText)), body);
-    tip->setProperty("secondary", true);
-    layout->addWidget(tip);
+    auto links = new QWidget(body);
+    links->setObjectName("WelcomeLinks");
+    auto bottom = new QHBoxLayout(links);
+    bottom->setContentsMargins(0, 8, 0, 0);
+    bottom->setSpacing(4);
+    bottom->addWidget(Studio::button(m_ActionFile, links, true));
+    bottom->addWidget(Studio::button(m_DockDevices->toggleViewAction(), links, true));
+    bottom->addStretch();
+    auto commands = Studio::button(m_ActionCommands, links, true);
+    bottom->addWidget(commands);
+    m_ActionCommands->setIconText(tr("Commands"));
+    commands->setProperty("showShortcut", true);
+    layout->addWidget(links);
     center->addStretch();
-    auto line = new QHBoxLayout;
-    line->addStretch();
-    line->addWidget(body, 10);
-    line->addStretch();
-    center->addLayout(line);
+    auto row = new QHBoxLayout;
+    row->addStretch();
+    row->addWidget(body, 10);
+    row->addStretch();
+    center->addLayout(row);
     center->addStretch();
     return welcome;
 }
@@ -333,36 +416,79 @@ void MainWindow::refreshRecent()
         if (path.isEmpty() || !QFileInfo(path).isDir()) {
             continue;
         }
-        auto item = new QListWidgetItem(Studio::icon("folder"), QFileInfo(path).fileName() + "    " + QDir::toNativeSeparators(path), m_Recent);
+        auto item = new QListWidgetItem(Studio::icon("folder"), QFileInfo(path).fileName(), m_Recent);
+        item->setData(Qt::AccessibleDescriptionRole, QDir::toNativeSeparators(path));
         item->setData(Qt::UserRole, path);
         item->setToolTip(QDir::toNativeSeparators(path));
     }
     m_RecentPanel->setVisible(m_Recent->count() > 0);
-    m_Recent->setMaximumHeight(6 + (m_Recent->fontMetrics().height() + 12) * m_Recent->count());
+    if (m_Recent->count()) {
+        m_Recent->ensurePolished();
+        m_Recent->setFixedHeight(2 * m_Recent->frameWidth() + m_Recent->sizeHintForRow(0) * qMin(4, m_Recent->count()));
+    }
+}
+
+namespace {
+enum class DropTarget { None, Folder, Apk, Splits, Dex, File };
+
+DropTarget dropTarget(const QMimeData *data, QString &path)
+{
+    const auto urls = data->urls();
+    if (urls.size() != 1 || !urls.first().isLocalFile()) return DropTarget::None;
+    path = urls.first().toLocalFile();
+    const QFileInfo file(path);
+    if (file.isDir()) return DropTarget::Folder;
+    if (!file.isFile()) return DropTarget::None;
+    const auto type = file.suffix().toLower();
+    if (type == "apk") return DropTarget::Apk;
+    if (type == "dex") return DropTarget::Dex;
+    if (type == "apks" || type == "xapk" || type == "apkm") return DropTarget::Splits;
+    return DropTarget::File;
+}
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 {
-    auto urls = event->mimeData()->urls();
-    if (urls.size() == 1 && urls.first().isLocalFile()) {
-        event->acceptProposedAction();
+    QString path, title;
+    const auto target = dropTarget(event->mimeData(), path);
+    if (target == DropTarget::None) return;
+    if (m_Task && target != DropTarget::Folder && target != DropTarget::File) {
+        statusBar()->showMessage(tr("Wait for the current task to finish before opening a package."), 4000);
+        return;
     }
+    switch (target) {
+    case DropTarget::Folder: title = tr("Open project folder"); break;
+    case DropTarget::Apk: title = tr("Open APK"); break;
+    case DropTarget::Splits: title = tr("Inspect package"); break;
+    case DropTarget::Dex: title = tr("Open DEX"); break;
+    case DropTarget::File: title = tr("Open file"); break;
+    case DropTarget::None: return;
+    }
+    event->acceptProposedAction();
+    m_DropHint->setGeometry(m_CentralStack->rect().adjusted(6, 6, -6, -6));
+    const auto name = fontMetrics().elidedText(QFileInfo(path).fileName(), Qt::ElideMiddle,
+                                                qMax(0, m_DropHint->width() - 90));
+    m_DropLabel->setText("<big><b>" + title.toHtmlEscaped() + "</b></big><br>" + name.toHtmlEscaped());
+    m_DropHint->raise();
+    m_DropHint->show();
+}
+
+void MainWindow::dragLeaveEvent(QDragLeaveEvent *event)
+{
+    m_DropHint->hide();
+    QMainWindow::dragLeaveEvent(event);
 }
 
 void MainWindow::dropEvent(QDropEvent *event)
 {
-    const auto path = event->mimeData()->urls().value(0).toLocalFile();
-    if (path.isEmpty()) {
-        return;
-    }
+    m_DropHint->hide();
+    QString path;
+    const auto target = dropTarget(event->mimeData(), path);
+    if (target == DropTarget::None) return;
     event->acceptProposedAction();
-    if (QFileInfo(path).isDir()) {
-        openProject(path);
-    } else if (QStringList{"apk","apks","xapk","apkm","dex"}.contains(QFileInfo(path).suffix().toLower())) {
-        openApkFile(path);
-    } else {
-        openFile(path);
-    }
+    if (target == DropTarget::Folder) openProject(path);
+    else if (target == DropTarget::File) openFile(path);
+    else openApkFile(path);
 }
 
 void MainWindow::revealFile()
@@ -386,30 +512,62 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
 {
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Files and commands"));
-    dialog.resize(640, 420);
+    dialog.setObjectName("QuickOpen");
+    dialog.resize(720, 460);
     auto layout = Studio::dialogLayout(&dialog);
+    auto modes = new QTabBar(&dialog);
+    modes->setObjectName("QuickModes");
+    modes->setAccessibleName(tr("Search scope"));
+    modes->setDrawBase(false);
+    modes->setExpanding(false);
+    modes->setUsesScrollButtons(true);
+    const QString prefixes = "@#:>";
+    modes->addTab(tr("Files"));
+    modes->addTab(tr("@  Symbols"));
+    modes->addTab(tr("#  Project symbols"));
+    modes->addTab(tr(":  Line"));
+    modes->addTab(tr(">  Commands"));
+    layout->addWidget(modes);
     auto query = new QLineEdit(&dialog);
+    query->setObjectName("QuickQuery");
     query->setAccessibleName(tr("Search files and commands"));
-    query->setPlaceholderText(tr("Search files    @ symbols    # project symbols    : line    > commands"));
+    query->setPlaceholderText(tr("Search by file name or path"));
     query->addAction(Studio::icon("search"), QLineEdit::LeadingPosition);
+    query->setClearButtonEnabled(true);
     layout->addWidget(query);
     auto results = new QTreeWidget(&dialog);
     results->setAccessibleName(tr("Search results"));
     results->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     results->setRootIsDecorated(false);
-    results->setColumnCount(2);
-    results->setColumnWidth(0, 300);
+    results->setUniformRowHeights(true);
+    results->setColumnCount(3);
+    results->header()->setStretchLastSection(false);
+    results->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    results->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    results->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     results->setTextElideMode(Qt::ElideMiddle);
     results->header()->hide();
-    layout->addWidget(results);
+    layout->addWidget(results, 1);
+    auto empty = new QLabel(&dialog);
+    empty->setObjectName("QuickEmpty");
+    empty->setAlignment(Qt::AlignCenter);
+    empty->setWordWrap(true);
+    empty->setProperty("secondary", true);
+    layout->addWidget(empty, 1);
+    auto footer = new QHBoxLayout;
     auto hint = new QLabel(&dialog);
     hint->setProperty("secondary", true);
-    layout->addWidget(hint);
+    footer->addWidget(hint, 1);
+    auto keys = new QLabel(&dialog);
+    keys->setProperty("secondary", true);
+    footer->addWidget(keys);
+    layout->addLayout(footer);
 
     struct Entry {
         QString name, detail;
         QVariant target;
         QIcon icon;
+        QString key = {};
     };
     QList<Entry> actions;
     QFutureWatcher<Smali::Overview> lookup;
@@ -427,14 +585,19 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
             }
             if (listed.contains(action)) continue;
             listed.insert(action);
-            actions.append({action->text().remove('&'), menu->title().remove('&') + "    " + shortcut(action),
-                            QVariant::fromValue(action), action->icon()});
+            actions.append({action->text().remove('&'), menu->title().remove('&'),
+                            QVariant::fromValue(action), action->icon(), shortcut(action)});
         }
     }
     const auto search = [&] {
         results->clear();
         QString text = query->text().trimmed();
-        const auto mode = !text.isEmpty() && QString("@#:>").contains(text.front()) ? text.front() : QChar();
+        const auto mode = !text.isEmpty() && prefixes.contains(text.front()) ? text.front() : QChar();
+        const QSignalBlocker sync(modes);
+        modes->setCurrentIndex(mode.isNull() ? 0 : prefixes.indexOf(mode) + 1);
+        results->setColumnHidden(2, mode != '>');
+        results->header()->setSectionResizeMode(1, mode == '@' || mode == '>'
+            ? QHeaderView::ResizeToContents : QHeaderView::Stretch);
         if (!mode.isNull()) text = text.mid(1).trimmed();
         text.replace('\\', '/');
         struct Hit { int score; Entry entry; };
@@ -444,7 +607,7 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
             if (entry.name.compare(text, Qt::CaseInsensitive) == 0) score = 1000;
             else if (entry.name.startsWith(text, Qt::CaseInsensitive)) score = 700;
             else if (entry.name.contains(text, Qt::CaseInsensitive)) score = 500;
-            else if (entry.detail.contains(text, Qt::CaseInsensitive)) score = 300;
+            else if (entry.detail.contains(text, Qt::CaseInsensitive) || entry.key.contains(text, Qt::CaseInsensitive)) score = 300;
             else {
                 int pos = 0;
                 for (const auto ch : text) {
@@ -458,7 +621,7 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
         };
         auto edit = activeEditor();
         bool pending = false;
-        if (mode == '>' || (mode.isNull() && !m_TabEditors->count() && !m_ProjectsTree->topLevelItemCount())) {
+        if (mode == '>') {
             const auto history = QSettings().value("command_frequency").toMap();
             for (const auto &entry : std::as_const(actions)) {
                 const auto id = entry.target.value<QAction *>()->property("commandId").toString();
@@ -516,26 +679,59 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
         });
         for (int i = 0; i < count; ++i) {
             const auto &entry = hits.at(i).entry;
-            auto item = new QTreeWidgetItem(results, {entry.name, entry.detail});
+            auto detail = entry.detail;
+            if (entry.target.typeId() == QMetaType::QString && !entry.target.toString().startsWith("inspect:/")) {
+                const auto parent = QFileInfo(detail).absolutePath();
+                detail = !folder.isEmpty() && (parent == folder || parent.startsWith(folder + '/'))
+                    ? QDir(folder).dirName() + parent.mid(folder.size()) : QDir::toNativeSeparators(parent);
+            }
+            auto item = new QTreeWidgetItem(results, {entry.name, detail, entry.key});
             auto icon = entry.icon;
             if (icon.isNull() && entry.target.typeId() == QMetaType::QString) icon = Studio::fileIcon(QFileInfo(entry.detail));
             if (icon.isNull() && mode == '>') icon = Studio::icon("keyboard_command_key");
             item->setIcon(0, icon);
             item->setForeground(1, Studio::muted());
-            item->setToolTip(1, entry.detail);
+            item->setForeground(2, Studio::muted());
+            item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+            item->setToolTip(0, entry.name.toHtmlEscaped());
+            item->setToolTip(1, entry.detail.toHtmlEscaped());
             item->setData(0, Qt::UserRole, entry.target);
         }
         results->setCurrentItem(results->topLevelItem(0));
-        hint->setText(pending ? tr("Indexing project…") : !count ? tr("No matches. Try a different search.")
-            : tr("Enter to open    Esc to cancel    @ symbols    # Smali    : line    > commands"));
+        results->setVisible(count > 0);
+        empty->setVisible(!count);
+        if (!count) {
+            QString message = tr("No matches. Try a shorter query or switch scope.");
+            if (pending) message = tr("Indexing project…");
+            else if ((mode == ':' || mode == '@') && !edit) message = tr("Open a text file to search within it.");
+            else if (mode == ':') message = tr("Enter a line number from 1 to %1.").arg(edit->blockCount());
+            else if (mode == '#' && folder.isEmpty()) message = tr("Open a project to search its Smali symbols.");
+            else if (mode == '@' && text.isEmpty()) message = tr("No symbols in this file.");
+            else if (mode.isNull() && text.isEmpty()) message = tr("Open a folder or switch to Commands to get started.");
+            empty->setText(message);
+        }
+        hint->setText(pending ? tr("Indexing project…") : count == 80 ? tr("Top 80 results")
+            : count == 1 ? tr("1 result") : tr("%1 results").arg(count));
+        keys->setText(count ? mode == '>' ? tr("↑ ↓  Navigate      Enter  Run      Esc  Close")
+            : tr("↑ ↓  Navigate      Enter  Open      Esc  Close") : tr("Esc  Close"));
     };
+    connect(modes, &QTabBar::currentChanged, &dialog, [&](int index) {
+        auto text = query->text().trimmed();
+        if (!text.isEmpty() && prefixes.contains(text.front())) text = text.mid(1).trimmed();
+        const auto prefix = index > 0 ? QString(prefixes.at(index - 1)) + " " : QString();
+        query->setText(prefix + text);
+        query->setFocus();
+        if (!text.isEmpty()) query->setSelection(prefix.size(), text.size());
+    });
     connect(&lookup, &QFutureWatcherBase::finished, &dialog, [&] {
         if (!lookup.isCanceled()) {
             symbols = lookup.result();
             search();
         }
     });
-    connect(&m_FileIndexJob, &QFutureWatcherBase::finished, &dialog, search);
+    auto indexReady = connect(&m_FileIndexJob, &QFutureWatcherBase::finished, &dialog, [&] {
+        if (modes->currentIndex() == 0) search();
+    });
     connect(query, &QLineEdit::textChanged, &dialog, search);
     connect(query, &QLineEdit::returnPressed, &dialog, [&] { if (results->currentItem()) dialog.accept(); });
     connect(results, &QTreeWidget::itemActivated, &dialog, &QDialog::accept);
@@ -549,7 +745,7 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
             }
         });
     }
-    if (commands) {
+    if (commands || (initial.isEmpty() && !m_TabEditors->count() && !m_ProjectsTree->topLevelItemCount())) {
         query->setText("> ");
     } else if (!initial.isEmpty()) {
         query->setText(initial);
@@ -558,6 +754,7 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
     }
     query->setFocus();
     const auto accepted = dialog.exec() == QDialog::Accepted;
+    disconnect(indexReady);
     lookup.cancel();
     if (accepted && results->currentItem()) {
         const auto value = results->currentItem()->data(0, Qt::UserRole);

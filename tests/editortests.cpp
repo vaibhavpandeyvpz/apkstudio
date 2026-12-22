@@ -1,5 +1,7 @@
 #include <QAction>
 #include <QMenu>
+#include <QDragEnterEvent>
+#include <QMimeData>
 #include <QElapsedTimer>
 #include <QProgressDialog>
 #include <QProgressBar>
@@ -200,6 +202,90 @@ private slots:
         QVERIFY(defaultsValid);
         QVERIFY(conflictDetected);
         QVERIFY(!QSettings().contains("custom_keys"));
+    }
+
+    void workspaceEntryPoints()
+    {
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+        QDir dir(project.path());
+        QStringList recent;
+        for (const auto &name : {"one", "two", "three"}) {
+            QVERIFY(dir.mkdir(name));
+            recent << dir.filePath(name);
+        }
+        QSettings().setValue("recent_projects", recent);
+        MainWindow window({});
+        window.resize(760, 600);
+        window.show();
+        auto list = window.findChild<QListWidget *>("Recent");
+        QVERIFY(list);
+        QCOMPARE(list->count(), 3);
+        QTRY_VERIFY(!list->verticalScrollBar()->isVisible());
+        QVERIFY(list->viewport()->rect().contains(list->visualItemRect(list->item(2))));
+        QCOMPARE(list->item(2)->text(), "three");
+        QCOMPARE(list->item(2)->data(Qt::UserRole).toString(), recent.last());
+        auto start = window.findChild<QToolButton *>("StartApk");
+        QVERIFY(start && start->defaultAction());
+        QCOMPARE(start->text(), "Open APK");
+        auto launch = window.findChild<QWidget *>("Welcome");
+        QVERIFY(launch);
+        bool inspect = false;
+        for (auto button : launch->findChildren<QToolButton *>()) {
+            if (button->text() == "Inspect APK") {
+                QVERIFY(button->defaultAction()->text().contains("splits"));
+                inspect = true;
+            }
+        }
+        QVERIFY(inspect);
+
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(project.path())});
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+        const QPointF center = window.rect().center();
+#else
+        const QPoint center = window.rect().center();
+#endif
+        QDragEnterEvent drag(center, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&window, &drag);
+        QVERIFY(drag.isAccepted());
+        auto cue = window.findChild<QLabel *>("DropLabel");
+        QVERIFY(cue && cue->isVisible());
+        QVERIFY(cue->text().contains("Open project folder"));
+        QDragLeaveEvent leave;
+        QApplication::sendEvent(&window, &leave);
+        QVERIFY(!cue->isVisible());
+
+        auto quick = window.findChild<QToolButton *>("QuickAccess");
+        QVERIFY(quick);
+        QTimer::singleShot(0, &window, [] {
+            auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            // Close the modal loop even if a check below fails.
+            QTimer::singleShot(0, dialog, &QDialog::reject);
+            auto query = dialog->findChild<QLineEdit *>("QuickQuery");
+            auto modes = dialog->findChild<QTabBar *>("QuickModes");
+            auto results = dialog->findChild<QTreeWidget *>();
+            auto empty = dialog->findChild<QLabel *>("QuickEmpty");
+            QVERIFY(query && modes && results && empty);
+            query->setText("> Open APK");
+            QCOMPARE(modes->currentIndex(), 4);
+            QVERIFY(!results->isColumnHidden(2));
+            QVERIFY(results->currentItem());
+            QVERIFY(!results->currentItem()->text(2).isEmpty());
+            modes->setCurrentIndex(1);
+            QCOMPARE(query->text(), "@ Open APK");
+            QCOMPARE(query->selectedText(), "Open APK");
+            QVERIFY(empty->isVisible());
+            QVERIFY(!results->isVisible());
+            query->setText(":42");
+            QCOMPARE(modes->currentIndex(), 3);
+            QVERIFY(empty->text().contains("text file"));
+            modes->setCurrentIndex(0);
+            QCOMPARE(query->text(), "42");
+            QVERIFY(results->isColumnHidden(2));
+        });
+        quick->click();
     }
 
     void broadSearchCannotApplyPartialResults()
@@ -1225,6 +1311,16 @@ private slots:
         editor->setPlainText("<bad>");
         QTRY_COMPARE(tree->headerItem()->text(0), "Problems (1)");
         QCOMPARE(tree->topLevelItem(0)->text(1), "test.xml");
+        auto filter = problems->findChild<QLineEdit *>("ProblemFilter");
+        auto state = problems->findChild<QLabel *>("ProblemStatus");
+        QVERIFY(filter && state);
+        filter->setText("other-file");
+        QVERIFY(state->isVisible());
+        QVERIFY(state->text().contains("No matching"));
+        filter->setText("TEST.XML");
+        QVERIFY(tree->isVisible());
+        QVERIFY(!tree->topLevelItem(0)->isHidden());
+        filter->clear();
         problems->hide();
         editor->setPlainText("<ok/>");
         QTRY_VERIFY(problems->toggleViewAction()->toolTip().contains("(0)"));

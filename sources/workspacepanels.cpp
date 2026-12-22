@@ -236,7 +236,57 @@ void MainWindow::createPanels()
     m_Problems->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_Problems->setColumnWidth(1, 270);
     m_Problems->setColumnWidth(2, 65);
-    m_DockProblems = dock(tr("Problems"), "ProblemsDock", Qt::BottomDockWidgetArea, m_Problems);
+    m_Problems->setTextElideMode(Qt::ElideMiddle);
+    m_Problems->setSelectionBehavior(QAbstractItemView::SelectRows);
+    auto pages = new QStackedWidget;
+    m_ProblemStatus = new QLabel(tr("Checking files…"));
+    m_ProblemStatus->setObjectName("ProblemStatus");
+    m_ProblemStatus->setProperty("secondary", true);
+    m_ProblemStatus->setAlignment(Qt::AlignCenter);
+    m_ProblemStatus->setWordWrap(true);
+    pages->addWidget(m_ProblemStatus);
+    pages->addWidget(m_Problems);
+    m_DockProblems = dock(tr("Problems"), "ProblemsDock", Qt::BottomDockWidgetArea, pages);
+    m_ProblemFilter = new QLineEdit(m_DockProblems);
+    m_ProblemFilter->setObjectName("ProblemFilter");
+    m_ProblemFilter->setPlaceholderText(tr("Filter problems…"));
+    m_ProblemFilter->setAccessibleName(tr("Filter problems by message or file"));
+    m_ProblemFilter->setClearButtonEnabled(true);
+    m_ProblemFilter->setMaximumWidth(300);
+    m_ProblemFilter->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    m_ProblemFilter->addAction(Studio::icon("search"), QLineEdit::LeadingPosition);
+    const auto filterProblems = [this, pages] {
+        const auto query = m_ProblemFilter->text().trimmed();
+        int shown = 0;
+        QTreeWidgetItem *first = nullptr;
+        const int total = m_Problems->topLevelItemCount();
+        for (int i = 0; i < total; ++i) {
+            auto row = m_Problems->topLevelItem(i);
+            const bool match = row->text(0).contains(query, Qt::CaseInsensitive)
+                || row->text(1).contains(query, Qt::CaseInsensitive);
+            row->setHidden(!match);
+            if (match) {
+                ++shown;
+                if (!first) first = row;
+            }
+        }
+        if (first && (!m_Problems->currentItem() || m_Problems->currentItem()->isHidden()))
+            m_Problems->setCurrentItem(first);
+        pages->setCurrentIndex(shown ? 1 : 0);
+        if (!shown) {
+            if (total) m_ProblemStatus->setText(tr("No matching problems. Clear the filter to see all %1.").arg(total));
+            else if (m_ProblemJob.isRunning()) m_ProblemStatus->setText(tr("Checking files…"));
+            else if (m_ProblemCache.isEmpty()) m_ProblemStatus->setText(tr("Open a project or a Smali, XML or JSON file to check for problems."));
+            else m_ProblemStatus->setText(tr("No problems found in Smali, XML or JSON."));
+        }
+        m_Problems->headerItem()->setText(0, shown == total ? tr("Problems (%1)").arg(total)
+            : tr("Problems (%1 of %2)").arg(shown).arg(total));
+    };
+    connect(m_ProblemFilter, &QLineEdit::textChanged, this, filterProblems);
+    connect(m_ProblemFilter, &QLineEdit::returnPressed, this, [this] {
+        auto item = m_Problems->currentItem();
+        if (item && !item->isHidden()) emit m_Problems->itemActivated(item, 0);
+    });
     connect(m_Problems, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item) {
         if (item->data(0, Qt::UserRole).canConvert<SearchMatch>()) {
             if (!openMatch(item->data(0, Qt::UserRole).value<SearchMatch>())) {
@@ -249,19 +299,28 @@ void MainWindow::createPanels()
     connect(m_DockProblems, &QDockWidget::visibilityChanged, this, [this](bool shown) {
         if (shown) refreshProblems();
     });
-    connect(&m_ProblemJob, &QFutureWatcherBase::finished, this, [this] {
+    connect(&m_ProblemJob, &QFutureWatcherBase::finished, this, [this, filterProblems] {
         if (m_ProblemJob.isCanceled() || !m_ProblemJob.future().resultCount()) {
             return;
         }
-        m_Problems->clear();
         const auto scan = m_ProblemJob.result();
         m_ProblemCache = scan.byFile;
         const auto &issues = scan.issues;
         m_ProblemBadge->setText(issues.size() > 99 ? "99+" : QString::number(issues.size()));
         m_ProblemBadge->adjustSize();
         m_ProblemBadge->setVisible(!issues.isEmpty());
-        m_DockProblems->toggleViewAction()->setToolTip(tr("Problems (%1) · Alt+5").arg(issues.size()));
-        if (!m_DockProblems->isVisible()) return;
+        auto action = m_DockProblems->toggleViewAction();
+        auto tip = tr("Problems (%1)").arg(issues.size());
+        if (!action->shortcut().isEmpty()) tip += " · " + action->shortcut().toString(QKeySequence::NativeText);
+        action->setToolTip(tip);
+        if (!m_DockProblems->isVisible()) {
+            m_Problems->clear();
+            return;
+        }
+        const auto current = m_Problems->currentItem();
+        const SearchMatch previous = current ? current->data(0, Qt::UserRole).value<SearchMatch>() : SearchMatch{};
+        const auto previousMessage = current ? current->text(0) : QString();
+        m_Problems->clear();
         const QDir root(activeProjectFolder());
         for (const auto &issue : issues) {
             const auto &at = issue.location;
@@ -271,11 +330,11 @@ void MainWindow::createPanels()
             row->setData(0, Qt::UserRole, QVariant::fromValue(at));
             row->setToolTip(0, issue.message.toHtmlEscaped());
             row->setToolTip(1, at.filePath.toHtmlEscaped());
+            row->setForeground(1, Studio::muted());
+            row->setTextAlignment(2, Qt::AlignCenter);
+            if (previous == at && previousMessage == issue.message) m_Problems->setCurrentItem(row);
         }
-        if (issues.isEmpty()) {
-            new QTreeWidgetItem(m_Problems, {tr("No problems found in Smali, XML or JSON.")});
-        }
-        m_Problems->headerItem()->setText(0, tr("Problems (%1)").arg(issues.size()));
+        filterProblems();
     });
     m_Terminal = new Terminal([this] { return activeProjectFolder(); });
     m_DockTerminal = dock(tr("Terminal"), "TerminalDock", Qt::BottomDockWidgetArea, m_Terminal);
@@ -435,7 +494,8 @@ void MainWindow::refreshProblems()
             }
         }
     }
-    m_Problems->headerItem()->setText(0, tr("Checking %1 files...").arg(paths.size()));
+    if (!background && m_Problems->topLevelItemCount() == 0)
+        m_ProblemStatus->setText(tr("Checking %1 files…").arg(paths.size()));
     const auto data = m_Overview.root == root ? m_Overview : Smali::Overview{};
     QPromise<ProblemScan> task;
     task.start();
