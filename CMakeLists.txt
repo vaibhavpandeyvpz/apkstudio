@@ -80,6 +80,7 @@ set(SOURCES
     sources/devicelistworker.cpp
     sources/devicemanager.cpp
     sources/devicefiles.cpp
+    sources/deviceexplorer.cpp
     sources/deviceselectiondialog.cpp
     sources/findinfilesdialog.cpp
     sources/findreplacedialog.cpp
@@ -131,6 +132,7 @@ set(HEADERS
     sources/desktopdatabaseupdateworker.h
     sources/devicelistworker.h
     sources/devicemanager.h
+    sources/deviceexplorer.h
     sources/deviceselectiondialog.h
     sources/findinfilesdialog.h
     sources/findreplacedialog.h

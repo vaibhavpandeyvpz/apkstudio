@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <QWidget>
 
+class DeviceExplorer;
 class QLabel;
 class QPushButton;
 class QTreeWidget;
@@ -24,6 +25,7 @@ public:
 signals:
     void targetChanged();
     void installRequested(const QString &apk, const QString &serial);
+    void taskFinished(const QString &serial, const QString &message, ToolTask::Result result);
     void taskRequested(const QString &title, const QString &serial, ToolTask::Job job);
 
 private:
@@ -38,8 +40,10 @@ private:
     bool stillAvailable(const DeviceInfo &device);
     void openShell();
     void install();
-    void push();
-    void pull();
+    friend class DeviceExplorer;
+    void browseFiles();
+    void push(const QString &destination = {});
+    void pull(const QStringList &selection = {});
     void reboot(const QString &mode, const QString &label);
 
     QTreeWidget *m_List;
@@ -48,6 +52,8 @@ private:
     QLabel *m_EmptyHint;
     QLabel *m_Details;
     QLabel *m_Hint;
+    DeviceExplorer *m_Explorer = nullptr;
+    QPushButton *m_Browse;
     QPushButton *m_Install;
     QPushButton *m_Shell;
     QPushButton *m_Push;

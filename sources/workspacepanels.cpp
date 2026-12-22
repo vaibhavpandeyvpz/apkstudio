@@ -170,10 +170,12 @@ void MainWindow::createPanels()
     connect(m_Devices, &DeviceManager::taskRequested, this,
             [this](const QString &title, const QString &serial, ToolTask::Job job) {
         const auto operation = tr("%1 · %2").arg(title, serial);
-        startTask(operation, {}, std::move(job), [operation](ToolTask::Result result) {
-            if (result == ToolTask::Cancelled) return tr("%1 cancelled.").arg(operation);
-            if (result == ToolTask::Failed) return tr("%1 failed. See Console.").arg(operation);
-            return tr("%1 completed.").arg(operation);
+        startTask(operation, {}, std::move(job), [this, operation, serial](ToolTask::Result result) {
+            const auto message = result == ToolTask::Cancelled ? tr("%1 cancelled.").arg(operation)
+                : result == ToolTask::Failed ? tr("%1 failed. See Console.").arg(operation)
+                                             : tr("%1 completed.").arg(operation);
+            emit m_Devices->taskFinished(serial, message, result);
+            return message;
         });
     });
     m_FindInFilesDialog = new FindInFilesDialog(this);

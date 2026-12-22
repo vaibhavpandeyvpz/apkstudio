@@ -159,6 +159,7 @@ Open **View → Device manager** (Alt+6), the Android icon in the sidebar, or **
 
 Select a serial to see the model and Android version when available. Right-click to copy the serial. **Use for builds** remembers the selection for deployment. Unavailable actions are disabled until the device is ready.
 
+- **Browse files** opens a separate file explorer for the selected device. Expand folders in place, double-click a folder to enter it or press Ctrl+L to enter a path. Use Alt+Up for the parent folder and F5 to refresh. The toolbar and context menu offer transfers, path copying, folder creation, renaming and confirmed deletion of files, links or empty folders. The explorer uses the device shell's existing permissions and updates when you select another device.
 - **Install APK** lets you choose a local package and install it on the selected device.
 - **Open shell** starts an interactive ADB session in a separate terminal window.
 - **Push files** sends one or more local files to a device folder. Matching file names are replaced.

@@ -10,6 +10,7 @@
 #include "apkrecompileworker.h"
 #include "adbinstallworker.h"
 #include "devicelistworker.h"
+#include "deviceexplorer.h"
 #include "processutils.h"
 
 class ProcessTests : public QObject
@@ -43,6 +44,34 @@ private slots:
     {
         QSettings().clear();
         qunsetenv("JAVA_HOME");
+    }
+
+    void deviceFileListing()
+    {
+        const auto entries = DeviceFs::parse(
+            "drwxrws--- 4096 1735254321 root media_rw ./Pictures\r\n"
+            "-rw-r--r-- 5000000000 1735254322 shell shell ./My 'file' $1.apk\n"
+            "lrwxrwxrwx 3 1735254323 root root ./bin\n"
+            "find: permission denied\n"
+            "-rw-r--r-- 10 0 root root ./../outside\n"
+            "-rw-r--r-- 10 0 root root ./..\n");
+        QCOMPARE(entries.size(), 3);
+        QCOMPARE(entries.first().permissions, QString("drwxrws---"));
+        QCOMPARE(entries.first().group, QString("media_rw"));
+        QCOMPARE(entries.at(1).size, 5000000000LL);
+        QCOMPARE(entries.at(1).name, QString("My 'file' $1.apk"));
+        QCOMPARE(entries.at(1).modified, 1735254322LL);
+        QCOMPARE(entries.last().name, QString("bin"));
+    }
+
+    void deviceShellPaths()
+    {
+        for (const auto &name : {"", ".", "..", "path/file", "a\nb", "x\r"}) {
+            QVERIFY(!DeviceFs::validName(name));
+        }
+        QVERIFY(!DeviceFs::validName(QString("a") + QChar::Null + "b"));
+        QVERIFY(DeviceFs::validName(".hidden"));
+        QCOMPARE(DeviceFs::quote("/sdcard/it's $(test);"), QString("'/sdcard/it'\\''s $(test);'"));
     }
 
     void streamedDeviceLists()

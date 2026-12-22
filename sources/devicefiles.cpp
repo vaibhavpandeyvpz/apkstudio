@@ -1,4 +1,5 @@
 #include "devicemanager.h"
+#include "deviceexplorer.h"
 #include "processutils.h"
 #include "studio.h"
 
@@ -230,15 +231,27 @@ bool pullFile(const QString &adb, const QString &serial, const QString &remote, 
 }
 }
 
-void DeviceManager::push()
+void DeviceManager::push(const QString &destination)
 {
     const auto device = selected();
     if (!device.canTransfer()) return;
-    const auto files = QFileDialog::getOpenFileNames(this, tr("Push files to %1").arg(device.serial));
+    QWidget *owner = destination.isEmpty() ? static_cast<QWidget *>(this) : m_Explorer;
+    const auto files = QFileDialog::getOpenFileNames(owner, tr("Push files to %1").arg(device.serial));
     if (files.isEmpty() || !stillAvailable(device)) return;
-    DeviceFiles dialog(this, m_Adb, device.serial, files);
-    if (dialog.exec() != QDialog::Accepted || !stillAvailable(device)) return;
-    auto folder = dialog.paths().value(0);
+    auto folder = destination;
+    if (folder.isEmpty()) {
+        DeviceFiles dialog(this, m_Adb, device.serial, files);
+        if (dialog.exec() != QDialog::Accepted || !stillAvailable(device)) return;
+        folder = dialog.paths().value(0);
+    } else {
+        QMessageBox confirm(QMessageBox::Question, tr("Push files"),
+            tr("Send %1 file(s) to %2 on %3?").arg(files.size()).arg(folder, device.serial),
+            QMessageBox::Yes | QMessageBox::Cancel, owner);
+        confirm.setTextFormat(Qt::PlainText);
+        confirm.setInformativeText(tr("Files with matching names will be replaced."));
+        confirm.setDefaultButton(QMessageBox::Cancel);
+        if (confirm.exec() != QMessageBox::Yes || !stillAvailable(device)) return;
+    }
     if (folder.isEmpty()) return;
     if (!folder.endsWith('/')) folder += '/';
     const auto args = QStringList{"-s", device.serial, "push"} + files + QStringList{folder};
@@ -247,30 +260,34 @@ void DeviceManager::push()
     });
 }
 
-void DeviceManager::pull()
+void DeviceManager::pull(const QStringList &selection)
 {
     const auto device = selected();
     if (!device.canTransfer()) return;
-    DeviceFiles dialog(this, m_Adb, device.serial);
-    if (dialog.exec() != QDialog::Accepted) return;
-    const auto sources = dialog.paths();
+    QWidget *owner = selection.isEmpty() ? static_cast<QWidget *>(this) : m_Explorer;
+    auto sources = selection;
+    if (sources.isEmpty()) {
+        DeviceFiles dialog(this, m_Adb, device.serial);
+        if (dialog.exec() != QDialog::Accepted || !stillAvailable(device)) return;
+        sources = dialog.paths();
+    }
     if (sources.isEmpty()) return;
     QStringList targets;
     const auto downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     if (sources.size() == 1) {
-        const auto path = QFileDialog::getSaveFileName(this, tr("Save file from %1").arg(device.serial),
+        const auto path = QFileDialog::getSaveFileName(owner, tr("Save file from %1").arg(device.serial),
             QDir(downloads).filePath(QFileInfo(sources.first()).fileName()));
         if (path.isEmpty()) return;
         targets << path;
     } else {
-        const auto folder = QFileDialog::getExistingDirectory(this, tr("Save files from %1").arg(device.serial), downloads);
+        const auto folder = QFileDialog::getExistingDirectory(owner, tr("Save files from %1").arg(device.serial), downloads);
         if (folder.isEmpty()) return;
         for (const auto &source : sources) {
             const auto name = source.section('/', -1);
             const auto path = QDir(folder).filePath(name);
             if (name.contains('\\') || name.contains(':') || name == "." || name == ".." || name.isEmpty()
                     || QFileInfo::exists(path) || QFileInfo(path).isSymLink() || targets.contains(path, Qt::CaseInsensitive)) {
-                QMessageBox::warning(this, tr("Pull files"),
+                QMessageBox::warning(owner, tr("Pull files"),
                     tr("A file name conflicts with the destination. Choose another folder or save files individually."));
                 return;
             }

@@ -1,4 +1,5 @@
 #include "devicemanager.h"
+#include "deviceexplorer.h"
 #include "processutils.h"
 #include "studio.h"
 
@@ -126,14 +127,17 @@ DeviceManager::DeviceManager(QWidget *parent) : QWidget(parent)
         actions->setColumnStretch(column, 1);
         return action;
     };
-    m_Install = button(0, 0, "package_2", tr("Install APK…"));
-    m_Shell = button(0, 1, "terminal", tr("Open shell"));
+    m_Browse = new QPushButton(Studio::icon("folder_open"), tr("Browse files…"));
+    m_Browse->setObjectName("BrowseDevice");
+    actions->addWidget(m_Browse, 0, 0, 1, 2);
+    m_Install = button(1, 0, "package_2", tr("Install APK…"));
+    m_Shell = button(1, 1, "terminal", tr("Open shell"));
     m_Shell->setToolTip(tr("Start an interactive device shell in a new terminal window"));
-    m_Push = button(1, 0, "upload", tr("Push files…"));
-    m_Pull = button(1, 1, "download", tr("Pull file…"));
-    m_Target = button(2, 0, "my_location", tr("Use for builds"));
+    m_Push = button(2, 0, "upload", tr("Push files…"));
+    m_Pull = button(2, 1, "download", tr("Pull files…"));
+    m_Target = button(3, 0, "my_location", tr("Use for builds"));
     m_Target->setToolTip(tr("Remember this device for build and install"));
-    m_Reboot = button(2, 1, "restart", tr("Reboot"));
+    m_Reboot = button(3, 1, "restart", tr("Reboot"));
     auto menu = new QMenu(m_Reboot);
     m_Reboot->setMenu(menu);
     const auto mode = [this, menu](const QString &name, const QString &label) {
@@ -147,8 +151,9 @@ DeviceManager::DeviceManager(QWidget *parent) : QWidget(parent)
     mode("sideload", tr("Sideload"));
     connect(m_Install, &QPushButton::clicked, this, &DeviceManager::install);
     connect(m_Shell, &QPushButton::clicked, this, &DeviceManager::openShell);
-    connect(m_Push, &QPushButton::clicked, this, &DeviceManager::push);
-    connect(m_Pull, &QPushButton::clicked, this, &DeviceManager::pull);
+    connect(m_Browse, &QPushButton::clicked, this, &DeviceManager::browseFiles);
+    connect(m_Push, &QPushButton::clicked, this, [this] { push(); });
+    connect(m_Pull, &QPushButton::clicked, this, [this] { pull(); });
     connect(m_Target, &QPushButton::clicked, this, [this] {
         const auto device = selected();
         if (!device.online()) return;
@@ -230,7 +235,7 @@ void DeviceManager::showEvent(QShowEvent *event)
 
 void DeviceManager::hideEvent(QHideEvent *event)
 {
-    stopMonitoring();
+    if (!m_Explorer || !m_Explorer->isVisible()) stopMonitoring();
     QWidget::hideEvent(event);
 }
 
@@ -246,7 +251,7 @@ void DeviceManager::stopMonitoring()
 
 void DeviceManager::refresh()
 {
-    if (!isVisible()) return;
+    if (!isVisible() && (!m_Explorer || !m_Explorer->isVisible())) return;
     stopMonitoring();
     m_Buffer.clear();
     m_Devices.clear();
@@ -327,7 +332,7 @@ void DeviceManager::loadDetails()
 
 void DeviceManager::setBusy(bool busy)
 {
-    if (m_Busy == busy && !isVisible()) return;
+    if (m_Busy == busy && !isVisible() && (!m_Explorer || !m_Explorer->isVisible())) return;
     m_Busy = busy;
     updateActions();
 }
@@ -339,9 +344,11 @@ void DeviceManager::updateActions()
     m_Empty->setVisible(empty);
     m_List->setVisible(!empty);
     m_Details->setVisible(!empty);
-    for (auto button : {m_Install, m_Push, m_Pull, m_Shell, m_Reboot, m_Target}) button->setVisible(!empty);
+    for (auto button : {m_Browse, m_Install, m_Push, m_Pull, m_Shell, m_Reboot, m_Target}) button->setVisible(!empty);
     setFocusProxy(empty ? m_Empty : m_List);
     const bool target = device.online() && device.serial == QSettings().value("last_device").toString();
+    m_Browse->setEnabled(device.canTransfer());
+    if (m_Explorer && m_Explorer->isVisible()) m_Explorer->sync();
     m_Install->setEnabled(!m_Busy && device.online());
     m_Shell->setEnabled(device.canTransfer());
     m_Push->setEnabled(!m_Busy && device.canTransfer());
@@ -391,6 +398,21 @@ bool DeviceManager::stillAvailable(const DeviceInfo &device)
             && device.transport == now.transport && device.fastboot == now.fastboot) return true;
     QMessageBox::warning(this, tr("Device unavailable"), tr("The device or task changed. Check the selection and try again."));
     return false;
+}
+
+void DeviceManager::browseFiles()
+{
+    if (!selected().canTransfer()) return;
+    if (!m_Explorer) {
+        m_Explorer = new DeviceExplorer(this);
+        connect(m_Explorer, &QDialog::finished, this, [this] {
+            if (!isVisible()) stopMonitoring();
+        });
+    }
+    m_Explorer->show();
+    m_Explorer->sync();
+    m_Explorer->raise();
+    m_Explorer->activateWindow();
 }
 
 void DeviceManager::install()
