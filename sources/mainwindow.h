@@ -57,6 +57,7 @@ protected:
     void dragLeaveEvent(QDragLeaveEvent *event) override;
     void dropEvent(QDropEvent *event) override;
 private:
+    friend class FileOpenHandler;
     friend class FindInFilesDialog;
     friend class StudioMcp;
     class StudioMcp *m_Mcp = nullptr;
@@ -363,9 +364,8 @@ private slots:
     void reloadChildren(QTreeWidgetItem *item);
     void filterProjectTreeItems(QTreeWidgetItem *item, const QString &filter);
     void updateWindowTitle();
-#ifdef Q_OS_LINUX
-    void checkAndInstallDesktopFile();
-#endif
+signals:
+    void startupFinished();
 private:
     bool saveTab(int index);
 };

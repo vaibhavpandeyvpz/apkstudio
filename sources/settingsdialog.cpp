@@ -4,6 +4,7 @@
 #include <QScrollArea>
 #include "studio.h"
 #include "settingsdialog.h"
+#include "fileassociations.h"
 
 SettingsDialog::SettingsDialog(const int page, QWidget *parent)
     : QDialog(parent)
@@ -71,10 +72,11 @@ QLayout *SettingsDialog::buildForm()
     m_OptionsList->setObjectName("SettingsNav");
     m_OptionsList->setAccessibleName(tr("Settings categories"));
     m_OptionsList->setIconSize(QSize(18, 18));
-    m_OptionsList->setFixedWidth(qMax(180, fontMetrics().horizontalAdvance(tr("Appearance")) + 56));
+    m_OptionsList->setFixedWidth(qMax(180, fontMetrics().horizontalAdvance(tr("File associations")) + 56));
     m_OptionsList->addItem(new QListWidgetItem(Studio::icon("palette"), tr("Appearance")));
     m_OptionsList->addItem(new QListWidgetItem(Studio::icon("terminal"), tr("Binaries")));
     m_OptionsList->addItem(new QListWidgetItem(Studio::icon("signature"), tr("Signing")));
+    m_OptionsList->addItem(new QListWidgetItem(Studio::icon("file_open"), tr("File associations")));
     m_OptionsList->setCurrentRow(0);
     layout->addWidget(m_WidgetStack = new QStackedWidget(this), 3);
     auto addPage = [this](QWidget *page) {
@@ -88,6 +90,7 @@ QLayout *SettingsDialog::buildForm()
     addPage(m_AppearanceSettingsWidget = new AppearanceSettingsWidget);
     addPage(m_BinarySettingsWidget = new BinarySettingsWidget);
     addPage(m_SigningConfigWidget = new SigningConfigWidget);
+    addPage(FileAssociations::page());
     connect(m_OptionsList, &QListWidget::currentRowChanged, m_WidgetStack, &QStackedWidget::setCurrentIndex);
     return layout;
 }

@@ -147,6 +147,27 @@ void MainWindow::inspectPackages(const QStringList &paths, std::shared_ptr<QTemp
     m_CentralStack->setCurrentIndex(1);
     m_InspectorStates[host] = [paths] { return QVariantMap{{"paths",paths}}; };
 
+    if (paths.size() == 1 && paths.first().endsWith(".aab", Qt::CaseInsensitive)) {
+        delete progress;
+        delete layout->takeAt(1);
+        status->setText(tr("Android App Bundle   ·   Read-only inspection"));
+        auto tabs = new QTabWidget;
+        tabs->setObjectName("InspectorTabs");
+        layout->addWidget(tabs, 1);
+        auto explorer = ApkAnalysis::addPages(tabs);
+        explorer->openSource = [this](const QString &type, const QString &signature) {
+            openSmaliSource(type, signature);
+        };
+        explorer->select(paths.first(), {});
+        explorer->restore(m_SavedInspections.value(id).toMap());
+        m_InspectorStates[host] = [paths, explorer] {
+            auto state = explorer->state();
+            state["paths"] = paths;
+            return state;
+        };
+        return;
+    }
+
     const bool archive = paths.size() == 1 && !paths.first().endsWith(".apk", Qt::CaseInsensitive);
     struct Result { QList<Packages::Part> parts; QString error; };
     auto work = archive ? std::make_shared<QTemporaryDir>() : temporary;

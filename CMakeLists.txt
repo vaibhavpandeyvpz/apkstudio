@@ -76,7 +76,7 @@ set(SOURCES
     sources/appearancesettingswidget.cpp
     sources/binarysettingswidget.cpp
     sources/builddialog.cpp
-    sources/desktopdatabaseupdateworker.cpp
+    sources/fileassociations.cpp
     sources/devicelistworker.cpp
     sources/devicemanager.cpp
     sources/devicefiles.cpp
@@ -147,7 +147,7 @@ set(HEADERS
     sources/appearancesettingswidget.h
     sources/binarysettingswidget.h
     sources/builddialog.h
-    sources/desktopdatabaseupdateworker.h
+    sources/fileassociations.h
     sources/devicelistworker.h
     sources/devicemanager.h
     sources/packages.h
@@ -195,12 +195,17 @@ add_library(ApkStudioCore STATIC ${SOURCES} ${HEADERS})
 
 # Create executable
 if(WIN32)
+    target_link_libraries(ApkStudioCore PRIVATE shell32)
     add_executable(${PROJECT_NAME} WIN32 sources/main.cpp ${RESOURCES})
     add_executable(ApkStudio-cli sources/main.cpp)
     target_compile_definitions(ApkStudio-cli PRIVATE APKSTUDIO_CLI)
     target_link_libraries(ApkStudio-cli PRIVATE ApkStudioCore)
     set_target_properties(ApkStudio-cli PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/$<CONFIG>)
 elseif(APPLE)
+    enable_language(OBJCXX)
+    target_sources(ApkStudioCore PRIVATE sources/fileassociations_mac.mm)
+    set_target_properties(ApkStudioCore PROPERTIES OBJCXX_STANDARD 17)
+    target_link_libraries(ApkStudioCore PRIVATE "-framework AppKit" "-framework UniformTypeIdentifiers")
     add_executable(${PROJECT_NAME} MACOSX_BUNDLE sources/main.cpp ${RESOURCES})
 else()
     add_executable(${PROJECT_NAME} sources/main.cpp ${RESOURCES})
@@ -256,56 +261,9 @@ if(APPLE)
     set_target_properties(${PROJECT_NAME} PROPERTIES
         MACOSX_BUNDLE TRUE
     )
-    # Create Info.plist if it doesn't exist
-    if(NOT EXISTS ${CMAKE_SOURCE_DIR}/resources/Info.plist)
-        file(WRITE ${CMAKE_BINARY_DIR}/Info.plist
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-            "<plist version=\"1.0\">\n"
-            "<dict>\n"
-            "    <key>CFBundleDevelopmentRegion</key>\n"
-            "    <string>en</string>\n"
-            "    <key>CFBundleExecutable</key>\n"
-            "    <string>${PROJECT_NAME}</string>\n"
-            "    <key>CFBundleIdentifier</key>\n"
-            "    <string>com.vaibhavpandey.apkstudio</string>\n"
-            "    <key>CFBundleInfoDictionaryVersion</key>\n"
-            "    <string>6.0</string>\n"
-            "    <key>CFBundleName</key>\n"
-            "    <string>${PROJECT_NAME}</string>\n"
-            "    <key>CFBundleDisplayName</key>\n"
-            "    <string>APK Studio</string>\n"
-            "    <key>CFBundlePackageType</key>\n"
-            "    <string>APPL</string>\n"
-            "    <key>CFBundleShortVersionString</key>\n"
-            "    <string>${PROJECT_VERSION}</string>\n"
-            "    <key>CFBundleVersion</key>\n"
-            "    <string>${PROJECT_VERSION}</string>\n"
-            "    <key>LSMinimumSystemVersion</key>\n"
-            "    <string>10.13</string>\n"
-            "    <key>NSHighResolutionCapable</key>\n"
-            "    <true/>\n"
-            "    <key>NSPrincipalClass</key>\n"
-            "    <string>NSApplication</string>\n"
-            "    <key>LSApplicationCategoryType</key>\n"
-            "    <string>public.app-category.developer-tools</string>\n"
-            "    <key>NSRequiresAquaSystemAppearance</key>\n"
-            "    <false/>\n"
-            "    <key>CFBundleIconFile</key>\n"
-            "    <string>icon.icns</string>\n"
-            "    <key>CFBundleIconName</key>\n"
-            "    <string>icon.icns</string>\n"
-            "</dict>\n"
-            "</plist>\n"
-        )
-        set_target_properties(${PROJECT_NAME} PROPERTIES
-            MACOSX_BUNDLE_INFO_PLIST ${CMAKE_BINARY_DIR}/Info.plist
-        )
-    else()
-        set_target_properties(${PROJECT_NAME} PROPERTIES
-            MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/resources/Info.plist
-        )
-    endif()
+    include(cmake/FileTypes.cmake)
+    configure_file(resources/Info.plist.in Info.plist @ONLY)
+    set_target_properties(${PROJECT_NAME} PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_BINARY_DIR}/Info.plist)
     if(EXISTS ${CMAKE_SOURCE_DIR}/resources/icon.icns)
         set(MACOSX_BUNDLE_ICON_FILE "icon.icns")
         set_target_properties(${PROJECT_NAME} PROPERTIES
@@ -327,7 +285,7 @@ if(UNIX AND NOT APPLE)
         RUNTIME DESTINATION bin
     )
     install(FILES resources/icon.png
-        DESTINATION share/pixmaps
+        DESTINATION share/pixmaps RENAME apkstudio.png
     )
     install(FILES resources/apkstudio.desktop
         DESTINATION share/applications
@@ -365,6 +323,11 @@ if(BUILD_TESTING)
     target_link_libraries(ApplicationTests PRIVATE ApkStudioCore Qt6::Test)
     add_test(NAME ApplicationTests COMMAND ApplicationTests)
     set_tests_properties(ApplicationTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+
+    add_executable(AssociationTests tests/associationtests.cpp ${RESOURCES})
+    target_link_libraries(AssociationTests PRIVATE ApkStudioCore Qt6::Test Qt6::CorePrivate)
+    add_test(NAME AssociationTests COMMAND AssociationTests)
+    set_tests_properties(AssociationTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
 
     add_executable(McpTests tests/mcptests.cpp ${RESOURCES})
     target_link_libraries(McpTests PRIVATE ApkStudioCore Qt6::Test)

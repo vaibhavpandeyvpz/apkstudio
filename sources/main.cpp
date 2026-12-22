@@ -1,8 +1,8 @@
 #include <QApplication>
-#include <QFileInfo>
 #include <QTextStream>
 #include <QDateTime>
 #include "splashwindow.h"
+#include "fileassociations.h"
 #include "studio.h"
 #include "packages.h"
 
@@ -49,14 +49,9 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     app.setWindowIcon(QIcon(":/images/icon.png"));
     Studio::initialize();
-    QString apkFilePath;
-    if (argc > 1) {
-        const QFileInfo info(app.arguments().at(1));
-        if (info.isFile() && QStringList{"apk","apks","xapk","apkm","dex"}.contains(info.suffix().toLower())) {
-            apkFilePath = info.absoluteFilePath();
-        }
-    }
-    SplashWindow window(apkFilePath);
+    FileOpenHandler files(app.arguments().mid(1));
+    SplashWindow window;
+    QObject::connect(&window, &SplashWindow::ready, &files, &FileOpenHandler::attach);
     window.show();
     return app.exec();
 #endif

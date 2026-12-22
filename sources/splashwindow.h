@@ -5,15 +5,18 @@
 #include <QMainWindow>
 #include <QMap>
 
+class MainWindow;
+
 class SplashWindow : public QMainWindow
 {
     Q_OBJECT
 public:
-    explicit SplashWindow(const QString &apkFilePath = QString());
+    SplashWindow();
     ~SplashWindow();
+signals:
+    void ready(MainWindow *window);
 private:
     QMap<QString, QString> m_Versions;
-    QString m_ApkFilePath;
     QWidget *buildCentralWidget();
 private slots:
     void handleVersionResolved(const QString &binary, const QString &version);

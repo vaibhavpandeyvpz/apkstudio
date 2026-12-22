@@ -346,7 +346,8 @@ QIcon Studio::fileIcon(const QFileInfo &file)
         return icon("folder");
     }
     static const QHash<QString, QString> types{
-        {"apk", "package_2"}, {"smali", "integration_instructions"}, {"java", "code"},
+        {"apk", "package_2"}, {"apks", "package_2"}, {"apkm", "package_2"},
+        {"xapk", "package_2"}, {"aab", "package_2"}, {"smali", "integration_instructions"}, {"java", "code"},
         {"kt", "code"}, {"xml", "code"}, {"json", "data_object"}, {"js", "data_object"},
         {"yml", "tune"}, {"yaml", "tune"}, {"properties", "tune"}, {"png", "image"},
         {"jpg", "image"}, {"jpeg", "image"}, {"gif", "image"}, {"webp", "image"},

@@ -442,7 +442,7 @@ DropTarget dropTarget(const QMimeData *data, QString &path)
     const auto type = file.suffix().toLower();
     if (type == "apk") return DropTarget::Apk;
     if (type == "dex") return DropTarget::Dex;
-    if (type == "apks" || type == "xapk" || type == "apkm") return DropTarget::Splits;
+    if (type == "apks" || type == "xapk" || type == "apkm" || type == "aab") return DropTarget::Splits;
     return DropTarget::File;
 }
 }

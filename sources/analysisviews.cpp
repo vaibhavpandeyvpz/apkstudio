@@ -206,6 +206,7 @@ class Pages final : public QObject, public Inspector {
     List *hits;
     QLineEdit *query, *archiveFilter;
     QWidget *archivePage;
+    QLabel *archiveHint;
     int previewRequest = 0;
     QVariantMap pending;
     struct Hit { QString kind, entry, text; int row; };
@@ -278,7 +279,7 @@ class Pages final : public QObject, public Inspector {
         preview->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
         split->addWidget(preview);
         split->setSizes({510,340});
-        layout->addWidget(label(tr("Double-click XML or DEX to open it. Layout and vector previews are approximate.")));
+        layout->addWidget(archiveHint = label(tr("Double-click XML or DEX to open it. Layout and vector previews are approximate.")));
         connect(archive,&QTreeWidget::currentItemChanged,this,[this](QTreeWidgetItem *item) {
             if (item) previewEntry(item->data(0,Qt::UserRole).toString());
         });
@@ -297,14 +298,33 @@ class Pages final : public QObject, public Inspector {
         });
     }
 
-    void loadArchive() {
+    void loadArchive(bool bundle) {
         archive->clear();
         archiveFilter->clear();
         preview->setText(tr("Select an image or layout for a preview."));
         async([file = path] {
             QZipReader zip(file);
             return zip.fileInfoList();
-        },[this](const auto &entries) {
+        },[this, bundle](const auto &entries) {
+            if (bundle) {
+                QStringList dex;
+                bool config = false;
+                for (const auto &entry : entries) {
+                    if (!entry.isFile) continue;
+                    if (entry.filePath == "BundleConfig.pb") config = true;
+                    if (entry.filePath.contains("/dex/") && entry.filePath.endsWith(".dex")) dex << entry.filePath;
+                }
+                if (!config) {
+                    preview->setText(tr("Cannot open this bundle. BundleConfig.pb is missing or the archive is unreadable."));
+                    return;
+                }
+                setDexFiles(dex);
+                dexFiles->setCurrentText(pending.value("dex").toString());
+                const int tab = pending.value("tab", -1).toInt();
+                if (tab >= 0 && tab < tabs->count() && tabs->isTabVisible(tab) && tabs->isTabEnabled(tab))
+                    tabs->setCurrentIndex(tab);
+                preview->setText(tr("Select an image for a preview."));
+            }
             QHash<QString,QTreeWidgetItem *> folders;
             for (const auto &entry : entries) {
                 if (!entry.isFile || entry.filePath.count('/') > 40) continue;
@@ -699,6 +719,16 @@ class Pages final : public QObject, public Inspector {
         });
     }
 
+    void setDexFiles(const QStringList &list) {
+        for (auto box : {dexFiles, stringFiles}) {
+            QSignalBlocker block(box);
+            box->clear();
+            box->addItems(list);
+        }
+        for (auto view : {codePage, stringsPage}) tabs->setTabEnabled(tabs->indexOf(view), !list.isEmpty());
+        if (tabs->currentWidget() == codePage || tabs->currentWidget() == stringsPage) loadDex(list.value(0));
+    }
+
     void loadDex(const QString &entry) {
         if (entry.isEmpty() || entry == selectedDex) return;
         if (pending.contains("dex") && pending["dex"] != entry) pending.clear();
@@ -791,7 +821,9 @@ public:
         archiveFilter->setText(s["archiveFilter"].toString());
         query->setText(s["query"].toString());
         dexFiles->setCurrentText(s["dex"].toString());
-        tabs->setCurrentIndex(s["tab"].toInt());
+        const int tab = s["tab"].toInt();
+        if (tab >= 0 && tab < tabs->count() && tabs->isTabVisible(tab) && tabs->isTabEnabled(tab))
+            tabs->setCurrentIndex(tab);
         if (!query->text().isEmpty() && tabs->currentWidget() && tabs->currentWidget()->isAncestorOf(query)) query->returnPressed();
     }
 
@@ -807,7 +839,19 @@ public:
         ++previewRequest;
         ++generation;
         path = file;
-        loadArchive();
+        const bool bundle = file.endsWith(".aab", Qt::CaseInsensitive);
+        loadArchive(bundle);
+        if (bundle) {
+            tabs->setCurrentWidget(archivePage);
+            for (int i = 0; i < tabs->count(); ++i) {
+                auto view = tabs->widget(i);
+                tabs->setTabVisible(i, view == archivePage || view == codePage || view == stringsPage);
+            }
+            setDexFiles({});
+            preview->setText(tr("Reading bundle…"));
+            archiveHint->setText(tr("Double-click a DEX file to inspect it. Bundle manifests and resources use Protocol Buffers."));
+            return;
+        }
         selectedDex.clear();
         clearDex();
         resourceFilter->clear();
@@ -818,14 +862,7 @@ public:
         files->clear();
         xml->setPlainText(tr("Reading XML…"));
         resourceStatus->setText(tr("Reading resources…"));
-        const auto list = details.value("dex").toVariant().toStringList();
-        for (auto box : {dexFiles, stringFiles}) {
-            QSignalBlocker block(box);
-            box->clear();
-            box->addItems(list);
-        }
-        for (auto view : {codePage, stringsPage}) tabs->setTabEnabled(tabs->indexOf(view),!list.isEmpty());
-        if (tabs->currentWidget() == codePage || tabs->currentWidget() == stringsPage) loadDex(list.value(0));
+        setDexFiles(details.value("dex").toVariant().toStringList());
         QStringList results = details.value("signing").toVariant().toStringList();
         if (results.isEmpty()) results << tr("Verification unavailable: %1").arg(details.value("verificationError").toString());
         certificates->items->reset(results.size(), [results](int i, int column) {

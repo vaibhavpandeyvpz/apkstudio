@@ -33,11 +33,14 @@ jobs:
 
       - name: Configure CMake
         run: |
-          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 
       - name: Build
         run: |
-          cmake --build build --config Release
+          cmake --build build --config Release --target ApkStudio ApkStudio-cli AssociationTests
+
+      - name: Test file associations
+        run: ctest --test-dir build -C Release -R '^AssociationTests$' --output-on-failure
 
       - name: Deploy Qt dependencies
         shell: pwsh
@@ -121,8 +124,8 @@ jobs:
         run: |
           cmake --build build --config Release -j$(nproc)
 
-      - name: Test local MCP server
-        run: ctest --test-dir build -R '^McpTests$' --output-on-failure
+      - name: Test file associations and local MCP server
+        run: ctest --test-dir build -R '^(AssociationTests|McpTests)$' --output-on-failure
 
       - name: Install
         run: |
@@ -165,9 +168,9 @@ jobs:
           cp "$EXECUTABLE" AppDir/usr/bin/apkstudio
           mkdir -p AppDir/usr/share/applications
           mkdir -p AppDir/usr/share/icons/hicolor/512x512/apps
-          # Copy and fix desktop file to use correct icon name
+          # The AppImage uses a lowercase executable name.
           cp ${{ github.workspace }}/resources/apkstudio.desktop AppDir/usr/share/applications/
-          sed -i 's/^Icon=.*/Icon=apkstudio/' AppDir/usr/share/applications/apkstudio.desktop
+          sed -i 's/^Exec=.*/Exec=apkstudio %F/' AppDir/usr/share/applications/apkstudio.desktop
           # Copy icon to both locations: root for linuxdeploy and hicolor for system
           cp ${{ github.workspace }}/resources/icon.png AppDir/apkstudio.png
           cp ${{ github.workspace }}/resources/icon.png AppDir/usr/share/icons/hicolor/512x512/apps/apkstudio.png
@@ -254,11 +257,14 @@ jobs:
 
       - name: Configure CMake
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${{ env.QT_DIR }}"
+          cmake -B build -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${{ env.QT_DIR }}"
 
       - name: Build
         run: |
-          cmake --build build --config Release -j$(sysctl -n hw.ncpu)
+          cmake --build build --config Release --target ApkStudio AssociationTests -j$(sysctl -n hw.ncpu)
+
+      - name: Test file associations
+        run: ctest --test-dir build -C Release -R '^AssociationTests$' --output-on-failure
 
       - name: Deploy Qt frameworks
         run: |

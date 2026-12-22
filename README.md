@@ -52,7 +52,15 @@ Please head over to [Releases](https://github.com/vaibhavpandeyvpz/apkstudio/rel
 
 **Note:** APK Studio can automatically download and install required tools (Java, Apktool, JADX, ADB, Uber APK Signer) on first launch. If you prefer to use your own installations, you can configure them in Settings.
 
-**Tip:** You can open APK files directly from your file system by right-clicking an `.apk` file, selecting "Open with" → "Choose an app on your PC" (or "Choose another app"), then browsing to the APK Studio executable. Alternatively, you can pass the APK file path as a command-line argument. The decompile dialog will automatically open with the selected file.
+### File associations
+
+On first launch, choose whether to open Android files with APK Studio. **Not now**, Escape and closing the prompt dismiss it permanently. Go to **Settings → File associations** at any time to set up or refresh your choices, including after moving a portable installation.
+
+- **Windows** — Click **Choose defaults in Windows** to register APK Studio for your account. In Default Apps, select APK Studio or search for a file extension and confirm the default.
+- **macOS** — Move APK Studio to Applications, select extensions and confirm the system prompts. You can also use Finder’s **Get Info → Open with → Change All**.
+- **Linux** — Select extensions and install the launcher. Leave all boxes clear to install just the launcher. This uses `update-mime-database`, `update-desktop-database` and `xdg-mime` for your desktop account.
+
+Open one or more files from the desktop or pass their paths on the command line. APKs open the decompile dialog. Split archives (`.apks`, `.apkm`, `.xapk`) open the package inspector. Smali files open in the editor and DEX files start a workspace import. Android App Bundles (`.aab`) open in a read-only inspector for archive contents, DEX code and strings. Bundle generation and decoding Protocol Buffer resources are outside this view.
 
 ### Workspace
 

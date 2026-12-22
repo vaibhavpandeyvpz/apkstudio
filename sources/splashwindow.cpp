@@ -2,7 +2,6 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QThread>
-#include <QTimer>
 #include <QVBoxLayout>
 #include "mainwindow.h"
 #include "processutils.h"
@@ -14,8 +13,8 @@
 #define SPLASH_WIDTH 512
 #define SPLASH_HEIGHT 320
 
-SplashWindow::SplashWindow(const QString &apkFilePath)
-    : QMainWindow(nullptr, Qt::SplashScreen), m_ApkFilePath(apkFilePath)
+SplashWindow::SplashWindow()
+    : QMainWindow(nullptr, Qt::SplashScreen)
 {
     setCentralWidget(buildCentralWidget());
     setFixedSize(SPLASH_WIDTH, SPLASH_HEIGHT);
@@ -76,13 +75,8 @@ void SplashWindow::handleVersionResolved(const QString &binary, const QString &v
 void SplashWindow::handleVersionResolveFinished()
 {
     auto mainWindow = new MainWindow(m_Versions);
+    connect(mainWindow, &MainWindow::startupFinished, this, [this, mainWindow] { emit ready(mainWindow); });
     mainWindow->show();
-    // If APK file was passed via command line, automatically open decompile dialog
-    if (!m_ApkFilePath.isEmpty()) {
-        QTimer::singleShot(100, mainWindow, [mainWindow, path = m_ApkFilePath]() {
-            if (mainWindow->isVisible()) mainWindow->openApkFile(path);
-        });
-    }
     close();
 }
 

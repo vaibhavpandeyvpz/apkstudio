@@ -1,7 +1,7 @@
 [Desktop Entry]
 Categories=Development;
 Comment=Open-source, cross-platform Qt based IDE for reverse-engineering Android application packages.
-Exec=apkstudio
+Exec=ApkStudio %F
 Name=ApkStudio
 Icon=apkstudio
 Terminal=false
