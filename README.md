@@ -8,11 +8,11 @@
 
 Open-source, cross platform [Qt6](https://www.qt.io/) based IDE for reverse-engineering [Android](https://android.com/) application packages. It features a friendly IDE-like layout including code editor with syntax highlighting support for \*.smali code files.
 
-[![Screenshot](resources/screenshot.png)](resources/screenshot.png)
+[![APK Studio in light and dark themes, showing the Studio Hello manifest, project tree and successful APK build](resources/screenshot.png)](resources/screenshot.png)
 
 <p align="center">
   <a href="https://github.com/vaibhavpandeyvpz/apkstudio/actions">
-    <img src="https://github.com/vaibhavpandeyvpz/apkstudio/workflows/Build/badge.svg" alt="Build Status">
+    <img src="https://github.com/vaibhavpandeyvpz/apkstudio/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI status">
   </a>
   <a href="https://github.com/vaibhavpandeyvpz/apkstudio/releases/latest">
     <img src="https://img.shields.io/github/release/vaibhavpandeyvpz/apkstudio.svg" alt="Release">
