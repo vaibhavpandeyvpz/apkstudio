@@ -32,6 +32,7 @@ Part appDetails(const QString &serial, const Installed &app, QString &error);
 bool devicePaths(const QString &serial, const QString &package, QStringList &paths, QString &error, const QString &profile = {});
 bool pull(const QString &serial, const QString &package, const QString &folder,
           const ToolTask::Progress &progress, QString &error, const QString &profile = {});
+bool launch(const QString &serial, const QString &package, QString &error);
 bool deviceAction(const QString &serial, const Installed &app, const QString &operation, QString &error);
 bool decodeDex(const QString &input, const QString &folder, QString &error);
 bool buildDex(const QString &folder, const QString &output, QString &error);

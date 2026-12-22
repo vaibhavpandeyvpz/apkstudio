@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include <QMenuBar>
 #include "sourcecodeedit.h"
 #include "studio.h"
 #include <QApplication>
@@ -48,7 +49,7 @@ void MainWindow::setupTabs()
     connect(bar, &QWidget::customContextMenuRequested, this, [this, bar](const QPoint &point) {
         const int index = bar->tabAt(point);
         if (index < 0) return;
-        const auto path = bar->tabToolTip(index);
+        const auto path = tabId(index);
         QMenu menu;
         if (m_TabEditors->widget(index) == m_PreviewTab) {
             menu.addAction(tr("Keep open"), this, [this, index] { keepTab(m_TabEditors->widget(index)); });
@@ -78,7 +79,7 @@ void MainWindow::setupTabs()
             menu.addAction(right ? tr("Close tabs to the right") : tr("Close other tabs"),
                            this, [this, index, right] {
                 for (int i = m_TabEditors->count() - 1; i >= 0; --i) {
-                    if (i == index || (right && i < index) || m_Pinned.contains(m_TabEditors->tabToolTip(i))) continue;
+                    if (i == index || (right && i < index) || m_Pinned.contains(tabId(i))) continue;
                     if (!confirmClose(i)) break;
                     removeTab(i);
                 }
@@ -92,9 +93,11 @@ void MainWindow::setupTabs()
             remember(m_LastEditor->textCursor());
         }
         m_LastEditor = edit;
-        if (edit) {
-            m_RecentTabs.removeAll(edit->filePath());
-            m_RecentTabs.prepend(edit->filePath());
+        auto current = m_TabEditors->widget(index);
+        const auto id = edit ? edit->filePath() : current ? current->property("workspaceId").toString() : QString();
+        if (!id.isEmpty()) {
+            m_RecentTabs.removeAll(id);
+            m_RecentTabs.prepend(id);
             m_RecentTabs = m_RecentTabs.mid(0, 100);
         }
     });
@@ -197,10 +200,11 @@ void MainWindow::updateTab(QWidget *widget)
 {
     const int i = m_TabEditors->indexOf(widget);
     if (i < 0) return;
-    const auto path = m_TabEditors->tabToolTip(i);
+    const auto path = tabId(i);
     auto name = QFileInfo(path).fileName().replace("&", "&&");
     if (m_Pinned.contains(path)) name.prepend("◆  ");
-    if (widget == m_PreviewTab) name += tr("  ·  Preview");
+    if (widget->property("smaliPath").isValid()) name += tr("  ·  Read-only");
+    else if (widget == m_PreviewTab) name += tr("  ·  Preview");
     if (tabModified(widget)) name += "  ●";
     m_TabEditors->setTabText(i, name);
 }
@@ -292,6 +296,12 @@ void MainWindow::toggleFocusMode()
     } else {
         restoreState(m_FocusState, 1);
         m_FocusState.clear();
+        if (property("zen").toBool()) {
+            setProperty("zen",false);
+            menuBar()->show();
+            statusBar()->show();
+            centralWidget()->setContentsMargins(0,0,0,0);
+        }
     }
     if (auto edit = activeEditor()) edit->setFocus();
 }
@@ -364,9 +374,12 @@ void MainWindow::restoreSession()
     }
     const auto tabs = s.value("tab_locations").toMap();
     const auto pins = s.value("pinned_files").toStringList();
+    m_SavedInspections = s.value("inspections").toMap();
     for (const auto &path : files) {
-        if (!QFileInfo(path).isFile()) continue;
-        openFile(path);
+        if (!reopenInspector(path)) {
+            if (!QFileInfo(path).isFile()) continue;
+            openFile(path);
+        }
         auto widget = findTabWidget(path);
         if (auto edit = qobject_cast<SourceCodeEdit *>(widget)) restoreLocation(edit, tabs.value(path).toMap());
         if (widget && pins.contains(path)) {

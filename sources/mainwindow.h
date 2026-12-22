@@ -14,6 +14,7 @@ class SourceCodeEdit;
 class QPushButton;
 class Terminal;
 class DeviceManager;
+namespace Packages { struct Part; }
 #include <QListWidget>
 #include <QToolButton>
 #include <QLabel>
@@ -32,6 +33,7 @@ class DeviceManager;
 #include "processutils.h"
 #include "tooltask.h"
 #include "smalinavigation.h"
+#include "sourceinsight.h"
 
 class MainWindow : public QMainWindow
 {
@@ -80,7 +82,7 @@ private:
     QPointer<SourceCodeEdit> m_LastEditor;
     QTreeWidgetItem *treeItem(const QString &path);
     void indexProjects();
-    struct ProjectIndex { QStringList files, folders; };
+    struct ProjectIndex { QStringList files, folders; QHash<QString, Insight::Catalog> resources; };
     QFutureWatcher<ProjectIndex> m_FileIndexJob;
     ProjectIndex m_Index;
     QToolButton *m_Breadcrumb;
@@ -94,6 +96,19 @@ private:
     QDockWidget *m_DockTerminal;
     QDockWidget *m_DockDevices;
     DeviceManager *m_Devices;
+    QDockWidget *m_DockLog;
+    class DeviceConsole *m_Log;
+    QAction *m_ActionRun;
+    void showLogs(const QString &serial, const QString &package = {});
+    void resourcesWindow();
+    void setupCustomization();
+    void customize();
+    void quickSwitch();
+    QByteArray m_DefaultLayout;
+    QMap<QString,QAction *> m_Commands;
+    QMap<QString,QAction *> m_ToolItems;
+    QMap<QString,QWidget *> m_StatusItems;
+    void applyCustomization();
     Terminal *m_Terminal;
     QListWidget *m_Outline;
     QTreeWidget *m_Problems;
@@ -125,6 +140,14 @@ private:
     void splitEditor(Qt::Orientation orientation);
     void closeSplit();
     void createPanels();
+    QList<QAction *> m_ResourceActions;
+    QAction *m_SwitchSource = nullptr, *m_LineNote = nullptr;
+    void setupInsights(QMenu *edit, QMenu *navigate);
+    void bindEditor(SourceCodeEdit *editor);
+    void switchSource();
+    void renameMember();
+    enum class Location { Definition, References, Related, Structure };
+    void showLocations(Location kind);
     void setupEditorActions(QMenu *edit, QMenu *navigate, QMenu *view);
     void refreshOutline();
     void peekDefinition(SourceCodeEdit *edit);
@@ -199,7 +222,12 @@ private:
     void setupTasks();
     void attachNotifications();
     void signApk(QString path);
-    void inspectPackages(const QStringList &paths, bool temporary = false, bool allowOpen = true);
+    void inspectPackages(const QStringList &paths, std::shared_ptr<class QTemporaryDir> temporary = {});
+    void populateInspector(QWidget *host, const QList<Packages::Part> &parts, bool copyFirst);
+    QHash<QWidget *, std::function<QVariantMap()>> m_InspectorStates;
+    QVariantMap m_SavedInspections;
+    bool reopenInspector(const QString &id);
+    void openSmaliSource(QString type, const QString &method, int line = 0);
     void installedApps(const QString &serial);
     void openDex(const QString &path);
     void installApk(const QString &path);
@@ -259,6 +287,7 @@ private:
     QDockWidget *buildProjectsDock();
     QStatusBar *buildStatusBar(const QMap<QString, QString> &versions);
     int findTabIndex(const QString& path);
+    QString tabId(int index) const;
     QString selectedApk() const;
     void showSettings(int page);
     static bool tabModified(QWidget *widget);

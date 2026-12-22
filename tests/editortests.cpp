@@ -6,6 +6,13 @@
 #include <QScrollArea>
 #include <QStatusBar>
 #include "manifest.h"
+#include "resourcepreview.h"
+#include "applicationproject.h"
+#include "sourceinsight.h"
+#include "apkanalysis.h"
+#include <QDialogButtonBox>
+#include <QKeySequenceEdit>
+#include <QJsonArray>
 #include "tooltask.h"
 #include <QTextBlock>
 #include <QSignalSpy>
@@ -114,6 +121,189 @@ private slots:
             const qreal delta = qAbs(QRectF(first).center().y() - QRectF(second).center().y());
             QVERIFY2(delta <= image.devicePixelRatio(), control->metaObject()->className());
         }
+    }
+
+    void resourcePreviews()
+    {
+        const QMap<QString,QString> values{{"@color/primary","#f362"},{"@color/alias","@color/primary"}};
+        QCOMPARE(ResourcePreview::color("@color/alias",values),QColor("#ff336622"));
+        auto vector = ResourcePreview::render("<vector xmlns:android=\"http://schemas.android.com/apk/res/android\" "
+            "android:viewportWidth=\"24\" android:viewportHeight=\"24\">"
+            "<path android:fillColor=\"@color/primary\" android:pathData=\"M2,2 H22 V22 H2 Z\"/></vector>",values,64);
+        QCOMPARE(vector.size(),QSize(64,64));
+        QCOMPARE(vector.pixelColor(32,32),QColor("#336622"));
+        QCOMPARE(vector.pixelColor(0,0).alpha(),0);
+        QVERIFY(ResourcePreview::render("<manifest/>").isNull());
+        QVERIFY(!ResourcePreview::render("<LinearLayout><TextView/></LinearLayout>").isNull());
+    }
+
+    void packagePages()
+    {
+        auto file = qEnvironmentVariable("APKSTUDIO_TEST_APK");
+        if (file.isEmpty()) QSKIP("Provide an APK with resources and DEX classes");
+        QTabWidget tabs;
+        auto pages = ApkAnalysis::addPages(&tabs);
+        auto metadata = QJsonObject{{"dex",QJsonArray{"classes.dex"}}};
+        pages->select(file,metadata);
+        auto contents = tabs.findChild<QTreeWidget *>();
+        QVERIFY(contents);
+        QTRY_VERIFY_WITH_TIMEOUT(contents->topLevelItemCount()>0,10000);
+        auto index = [&](const QString &text) {
+            for (int i=0;i<tabs.count();++i) if (tabs.tabText(i)==text) return i;
+            return -1;
+        };
+        tabs.setCurrentIndex(index("Search"));
+        auto query = tabs.currentWidget()->findChild<QLineEdit *>();
+        auto results = tabs.findChild<QTreeView *>("Package matches");
+        QVERIFY(query && results);
+        query->setText("manifest");
+        query->returnPressed();
+        QTRY_VERIFY_WITH_TIMEOUT(results->model()->rowCount()>0,10000);
+        results->setCurrentIndex(results->model()->index(0,0));
+        emit results->activated(results->currentIndex());
+        QCOMPARE(tabs.currentIndex(),index("XML"));
+        tabs.setCurrentIndex(index("DEX"));
+        auto classes = tabs.findChild<QTreeView *>("Classes");
+        QTRY_VERIFY_WITH_TIMEOUT(classes->model()->rowCount()>0,10000);
+        classes->setCurrentIndex(classes->model()->index(0,0));
+        auto state = pages->state();
+        pages->select(file,metadata);
+        pages->restore(state);
+        QTRY_COMPARE(classes->currentIndex().row(),0);
+    }
+
+    void customization()
+    {
+        MainWindow window({});
+        auto invoke = [&window](const QString &name) {
+            for (auto a : window.findChildren<QAction *>())
+                if (a->text()==name) { a->trigger(); return true; }
+            return false;
+        };
+        window.show();
+        QVERIFY(invoke("Zen mode"));
+        QVERIFY(window.property("zen").toBool());
+        QVERIFY(invoke("Zen mode"));
+        QVERIFY(!window.property("zen").toBool());
+        bool defaultsValid=false, conflictDetected=false;
+        QTimer::singleShot(0,&window,[&] {
+            auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            auto save = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+            defaultsValid = save->isEnabled();
+            dialog->findChild<QKeySequenceEdit *>()->setKeySequence(QKeySequence::Copy);
+            conflictDetected = !save->isEnabled();
+            dialog->reject();
+        });
+        QVERIFY(invoke("Customize workspace…"));
+        QVERIFY(defaultsValid);
+        QVERIFY(conflictDetected);
+        QVERIFY(!QSettings().contains("custom_keys"));
+    }
+
+    void sourceNavigationAndRegisterHints()
+    {
+        const QString smali = ".class public Ldemo/Test;\n.method public run(I)V\n.end method\n"
+                              ".method public run(J[Ljava/lang/String;)V\n.param p3, \"names\"\n"
+                              "const-string v0, \"test\"\nreturn-void\n.end method";
+        const QString java = "class Test {\n    void run(long n, String[] names) {\n    }\n"
+                             "    void run(int count) {\n    }\n}";
+        QCOMPARE(Insight::counterpart(smali, java, 6, true), 2);
+        QCOMPARE(Insight::counterpart(smali, java, 4, false), 2);
+        QCOMPARE(Insight::counterpart(smali, java, 2, false), 4);
+        QCOMPARE(Insight::counterpart(smali, java + "\nvoid run(int a) {", 2, true), 1);
+        const auto lines = smali.split('\n');
+        const auto hints = Insight::registerHints(lines);
+        QVERIFY(hints.value(3).contains("p3 String[] names"));
+        QVERIFY(hints.value(5).contains("String"));
+        QVERIFY(Insight::registerHelp(lines, 5, 14).contains("String"));
+        QVERIFY(Insight::opcodeHelp("    invoke-virtual/range {v0 .. v1}, LTest;->run(I)V", 7).contains("contiguous"));
+        QVERIFY(Insight::opcodeHelp("# const-string v0", 4).isEmpty());
+    }
+
+    void resourceIntelligence()
+    {
+        QTemporaryDir dir;
+        const auto root = dir.path();
+        QVERIFY(QDir(root).mkpath("res/values"));
+        QVERIFY(QDir(root).mkpath("smali"));
+        const auto ids = root + "/res/values/public.xml";
+        const auto values = root + "/res/values/strings.xml";
+        const auto manifest = root + "/AndroidManifest.xml";
+        const auto code = root + "/smali/Test.smali";
+        writeFile(ids, "<resources><public type='string' name='title' id='0x7f010001'/></resources>");
+        writeFile(values, "<resources>\n<string name='title'>A &amp; B</string>\n<color name='ink'>#336699</color></resources>");
+        writeFile(manifest, "<!-- @string/title -->\n<app label='@string/title'/>");
+        writeFile(code, "const v0, 0x7f010001\n# 0x7f010001\nconst-string v2, \"0x7f010001\"\n");
+        QVERIFY(QDir(root).mkpath("sources"));
+        const auto java = root + "/sources/Test.java";
+        writeFile(java, "/* R.string.title\n R.string.title */\nString s = \"R.string.title\";\n// R.string.title\n");
+        QStringList files{ids, values, manifest, code, java};
+        const auto catalog = Insight::catalog(root, files, [] { return false; });
+        const QString key = "@string/title";
+        QCOMPARE(catalog.at("const v0, 0x7f010001", 16), key);
+        QCOMPARE(catalog.at("Ldemo/R$string;->title:I", 18), key);
+        QCOMPARE(catalog.at("R.string.title", 3), key);
+        QCOMPARE(catalog.at("<string name='title'>", 15), key);
+        QCOMPARE(catalog.entries.value(key).first().line, 2);
+        QVERIFY(catalog.hint(key).contains("A &amp; B"));
+        QVERIFY(catalog.hint("@color/ink").contains("data:image/png"));
+        QCOMPARE(Insight::uses(catalog, key, files, {}).rows.size(), 2);
+        QCOMPARE(Insight::uses(catalog, key, files, {{code, "# removed"}}).rows.size(), 1);
+        QVERIFY(Insight::catalog(root, files, [] { return true; }).entries.isEmpty());
+    }
+
+    void privateRenamePreview()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("smali"));
+        const auto path = dir.filePath("smali/Test.smali");
+        const QByteArray source = ".class public LTest;\r\n.field private count:I\r\n.field private total:I\r\n"
+            ".method private run()V\r\n    invoke-direct {p0}, LTest;->run()V\r\n"
+            "    const-string v0, \"LTest;->run()V\"\r\n    # LTest;->run()V\r\n.end method\r\n"
+            ".method public other()V\r\n.end method\r\n";
+        writeFile(path, source);
+        Application::Plan plan;
+        Insight::Hits hits;
+        QString error;
+        QVERIFY(!Insight::rename(dir.path(), "LTest;->count:I", "total", plan, hits, error));
+        QVERIFY(!Insight::rename(dir.path(), "LTest;->other()V", "start", plan, hits, error));
+        QVERIFY2(Insight::rename(dir.path(), "LTest;->run()V", "start", plan, hits, error), qPrintable(error));
+        QCOMPARE(hits.rows.size(), 2);
+        const auto change = plan.changes.value("smali/Test.smali");
+        QCOMPARE(change.after.count("start()V"), 2);
+        QCOMPARE(change.after.count("run()V"), 2);
+        QCOMPARE(change.after.count("\r\n"), source.count("\r\n"));
+        QFile untouched(path);
+        QVERIFY(untouched.open(QIODevice::ReadOnly));
+        QCOMPARE(untouched.readAll(), source);
+        untouched.close();
+        writeFile(path, source + "# changed");
+        QVERIFY(!Application::apply({plan}, error));
+    }
+
+    void lineNotesFollowEdits()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("Test.smali");
+        writeFile(path, ".class public LTest;\n.method private run()V\n.end method\n");
+        SourceCodeEdit owner, split;
+        QVERIFY(owner.open(path));
+        split.share(&owner);
+        split.setNote(1, "Entry point");
+        QCOMPARE(owner.noteAt(1), "Entry point");
+        QTextCursor(owner.document()).insertText("# header\n");
+        QCOMPARE(split.noteAt(2), "Entry point");
+        QVERIFY(owner.save());
+        SourceCodeEdit reopened;
+        QVERIFY(reopened.open(path));
+        QCOMPARE(reopened.noteAt(2), "Entry point");
+        QVERIFY(!reopened.toPlainText().contains("Entry point"));
+        writeFile(path, ".class public LTest;\n.method private run()V\n.end method\n");
+        QVERIFY(reopened.reload());
+        QCOMPARE(reopened.noteAt(1), "Entry point");
+        reopened.setNote(1, {});
+        QVERIFY(reopened.noteAt(1).isEmpty());
     }
 
     void launcherActivities()

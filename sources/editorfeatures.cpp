@@ -22,6 +22,7 @@ void SourceCodeEdit::setupFeatures()
     m_Map->setCursor(Qt::PointingHandCursor);
     m_Map->installEventFilter(this);
     m_Map->setVisible(QSettings().value("editor_minimap", false).toBool());
+    m_Hints = QSettings().value("editor_hints", true).toBool();
     m_Guides = QSettings().value("editor_guides", true).toBool();
     m_Sidebar->setToolTip(tr("Click the left edge to bookmark a line or an arrow to fold code."));
     m_StructureTimer = new QTimer(this);
@@ -37,6 +38,7 @@ void SourceCodeEdit::setupFeatures()
 void SourceCodeEdit::share(SourceCodeEdit *original)
 {
     m_Original = original;
+    setReadOnly(original->isReadOnly());
     m_FilePath = original->filePath();
     setDocument(original->document());
     setSticky(m_ShowSticky);
@@ -81,6 +83,7 @@ bool SourceCodeEdit::reload()
     }
     document()->setModified(false);
     resetChanges();
+    loadNotes();
     rebuildStructure();
     gotoLine(qMin(line + 1, blockCount()));
     return true;
@@ -99,6 +102,8 @@ void SourceCodeEdit::rebuildStructure()
     markChanges();
     const auto suffix = QFileInfo(m_FilePath).suffix().toLower();
     const bool smali = suffix == "smali";
+    m_Registers.clear();
+    if (smali && m_Hints) m_Registers = Insight::registerHints(toPlainText().split('\n'));
     const bool xml = suffix == "xml" || suffix == "html" || suffix == "ui" || suffix == "qrc";
     const bool hashComment = smali || suffix == "py" || suffix == "sh" || suffix == "yaml" || suffix == "yml";
     static const QRegularExpression directive(R"(^\.(end\s+)?(method|annotation|subannotation|packed-switch|sparse-switch|array-data)\b)");
@@ -300,6 +305,7 @@ void SourceCodeEdit::revealCursor()
 
 void SourceCodeEdit::persistBookmarks()
 {
+    persistNotes();
     if (m_FilePath.isEmpty() || m_Original) {
         return;
     }
@@ -449,11 +455,31 @@ void SourceCodeEdit::drawGuides(QPainter &painter)
                 painter.fillRect(box, color);
             }
         }
-        if (m_Messages.contains(block.blockNumber())) {
-            const int x = left + fontMetrics().horizontalAdvance(block.text()) + 24;
-            painter.setPen(Studio::error());
+        const int row = block.blockNumber();
+        QStringList hints;
+        const bool problem = m_Messages.contains(row);
+        if (problem) hints << m_Messages.value(row);
+        const auto note = noteAt(row);
+        if (!note.isEmpty()) hints << tr("Note · %1").arg(note.simplified());
+        if (!problem && m_Hints) {
+            static const QRegularExpression id(R"(\b0[xX][\da-fA-F]{8}\b)");
+            if (!owner->resources.ids.isEmpty() && block.text().contains("0x", Qt::CaseInsensitive)) {
+                const auto code = m_Completer ? Smali::maskLiterals(block.text()) : block.text();
+                for (auto it = id.globalMatch(code); it.hasNext();) {
+                    const auto key = owner->resources.ids.value(it.next().captured().toLower());
+                    if (!key.isEmpty()) hints << "R." + key.mid(1).replace('/', '.');
+                }
+            }
+            if (!owner->m_StructureTimer->isActive() && owner->m_Registers.contains(row))
+                hints << owner->m_Registers.value(row);
+        }
+        if (!hints.isEmpty()) {
+            QTextCursor end(block);
+            end.movePosition(QTextCursor::EndOfBlock);
+            const int x = cursorRect(end).right() + 24;
+            painter.setPen(problem ? Studio::error() : note.isEmpty() ? Studio::muted() : palette().link().color());
             painter.drawText(x, bottom - fontMetrics().descent(), fontMetrics().elidedText(
-                m_Messages.value(block.blockNumber()), Qt::ElideRight, qMax(0, viewport()->width() - x - 4)));
+                hints.join("   ·   "), Qt::ElideRight, qMax(0, viewport()->width() - x - 4)));
         }
         if (block.next().isValid() && !block.next().isVisible()) {
             painter.setPen(palette().link().color());
@@ -668,4 +694,69 @@ bool SourceCodeEdit::editCursors(int key, const QString &text, bool select)
     handleCursorPositionChanged();
     viewport()->update();
     return true;
+}
+
+void SourceCodeEdit::setHintsVisible(bool on)
+{
+    m_Hints = on;
+    if (!m_Original) rebuildStructure();
+    viewport()->update();
+}
+
+QString SourceCodeEdit::noteAt(int row) const
+{
+    const auto owner = m_Original ? m_Original.data() : this;
+    for (const auto &note : std::as_const(owner->m_Notes))
+        if (note.first.blockNumber() == row) return note.second;
+    return {};
+}
+
+void SourceCodeEdit::setNote(int row, const QString &text)
+{
+    if (m_Original) return m_Original->setNote(row, text);
+    const auto block = document()->findBlockByNumber(row);
+    if (!block.isValid()) return;
+    m_Notes.removeIf([row](const auto &note) { return note.first.blockNumber() == row; });
+    if (!text.trimmed().isEmpty()) m_Notes.append({QTextCursor(block), text.trimmed()});
+    persistNotes();
+    viewport()->update();
+    emit structureChanged();
+}
+
+void SourceCodeEdit::persistNotes()
+{
+    if (m_Original || m_FilePath.isEmpty() || property("ephemeral").toBool()) return;
+    QSettings settings;
+    auto all = settings.value("editor_notes").toMap();
+    QVariantMap lines;
+    for (const auto &note : std::as_const(m_Notes)) {
+        const auto symbol = m_FilePath.endsWith(".smali")
+            ? Smali::declarationName(note.first.block().text(), {}) : QString();
+        lines[QString::number(note.first.blockNumber())] = QVariantMap{
+            {"text", note.second}, {"symbol", symbol}};
+    }
+    if (lines.isEmpty()) all.remove(m_FilePath);
+    else all[m_FilePath] = lines;
+    settings.setValue("editor_notes", all);
+}
+
+void SourceCodeEdit::loadNotes()
+{
+    m_Notes.clear();
+    const auto lines = QSettings().value("editor_notes").toMap().value(m_FilePath).toMap();
+    if (lines.isEmpty()) return;
+    QHash<QString, QTextBlock> declarations;
+    if (m_FilePath.endsWith(".smali")) {
+        for (auto block = document()->begin(); block.isValid(); block = block.next()) {
+            if (!block.text().trimmed().startsWith('.')) continue;
+            const auto symbol = Smali::declarationName(block.text(), {});
+            if (!symbol.isEmpty()) declarations.insert(symbol, block);
+        }
+    }
+    for (auto it = lines.begin(); it != lines.end(); ++it) {
+        const auto data = it.value().toMap();
+        const auto block = declarations.value(data.value("symbol").toString(),
+                                              document()->findBlockByNumber(it.key().toInt()));
+        if (block.isValid()) m_Notes.append({QTextCursor(block), data.value("text").toString()});
+    }
 }

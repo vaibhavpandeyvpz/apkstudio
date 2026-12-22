@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "deviceconsole.h"
 #include "devicemanager.h"
 #include "findinfilesdialog.h"
 #include "sourcecodeedit.h"
@@ -74,6 +75,8 @@ void MainWindow::setupEditorActions(QMenu *edit, QMenu *navigate, QMenu *view)
             }
         });
     };
+    setupInsights(edit, navigate);
+    toggle(tr("Editor hints"), "editor_hints", true, &SourceCodeEdit::setHintsVisible);
     toggle(tr("Indentation guides"), "editor_guides", true, &SourceCodeEdit::setGuidesVisible);
     toggle(tr("Sticky method header"), "editor_sticky", true, &SourceCodeEdit::setSticky);
     toggle(tr("Minimap"), "editor_minimap", false, &SourceCodeEdit::setMapVisible);
@@ -126,6 +129,7 @@ void MainWindow::splitEditor(Qt::Orientation orientation)
     m_Split = new SourceCodeEdit(panel);
     m_Split->setObjectName("SplitEditor");
     m_Split->share(owner);
+    bindEditor(m_Split);
     connect(m_Split, &SourceCodeEdit::referencesRequested, this, [this](const QString &symbol) {
         navigateSmali(Smali::Lookup::References, symbol);
     });
@@ -162,7 +166,13 @@ void MainWindow::createPanels()
         panel->hide();
         return panel;
     };
+    m_Log = new DeviceConsole;
+    m_DockLog = dock(tr("Logcat"), "LogDock", Qt::BottomDockWidgetArea, m_Log);
+    m_Log->projectFolder = [this] { return activeProjectFolder(); };
+    connect(m_ProjectsTree,&QTreeWidget::currentItemChanged,m_Log,&DeviceConsole::projectChanged);
+    m_Log->navigate = [this](QString type, QString method, int line) { openSmaliSource(type,method,line); };
     m_Devices = new DeviceManager;
+    connect(m_Devices,&DeviceManager::logsRequested,this,[this](const QString &serial) { showLogs(serial); });
     m_DockDevices = dock(tr("Device manager"), "DevicesDock", Qt::RightDockWidgetArea, m_Devices);
     connect(m_Devices->settingsAction(), &QAction::triggered, this, [this] { showSettings(1); });
     connect(m_Devices, &DeviceManager::applicationsRequested, this, &MainWindow::installedApps);

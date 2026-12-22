@@ -68,6 +68,13 @@ SmaliNavigationDialog::SmaliNavigationDialog(Smali::Lookup lookup, QWidget *pare
     });
 }
 
+void SmaliNavigationDialog::showLocations(const QString &root, const QString &title, const Insight::Hits &hits)
+{
+    m_Root = root;
+    setWindowTitle(title);
+    setMatches(hits.rows, hits.descriptions);
+}
+
 void SmaliNavigationDialog::showDiagnostics(const QList<Smali::Diagnostic> &problems)
 {
     setWindowTitle(tr("Smali diagnostics"));

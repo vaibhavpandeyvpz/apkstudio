@@ -320,6 +320,7 @@ bool SourceCodeEdit::pairCharacter(QKeyEvent *event)
 
 void SourceCodeEdit::keyPressEvent(QKeyEvent *event)
 {
+    if (isReadOnly()) return QPlainTextEdit::keyPressEvent(event);
     if (isReadOnly()) {
         QPlainTextEdit::keyPressEvent(event);
         return;
@@ -513,6 +514,7 @@ bool SourceCodeEdit::open(const QString &path)
     }
     setPlainText(QString::fromUtf8(bytes));
     m_FilePath = path;
+    loadNotes();
     resetChanges();
     rebuildStructure();
     const auto marks = QSettings().value("editor_bookmarks").toMap().value(path).toList();
@@ -583,6 +585,29 @@ int SourceCodeEdit::lensHeight(const QTextBlock &block) const
 
 QString SourceCodeEdit::hoverText(int line, int column) const
 {
+    const auto owner = m_Original ? m_Original.data() : this;
+    const auto text = document()->findBlockByNumber(line - 1).text();
+    const auto note = noteAt(line - 1);
+    if (!note.isEmpty() && column >= text.size()) return note.toHtmlEscaped().replace("\n", "<br>");
+    const auto &catalog = owner->resources;
+    const auto key = catalog.at(m_Completer ? Smali::maskLiterals(text) : text, column);
+    if (!key.isEmpty() && catalog.entries.contains(key)) return catalog.hint(key);
+    if (m_Completer) {
+        const auto doc = Insight::opcodeHelp(text, column);
+        if (!doc.isEmpty()) return doc;
+        static const QRegularExpression reg(R"(\b[vp]\d+\b)");
+        if (text.contains(reg)) {
+            auto block = document()->findBlockByNumber(line - 1);
+            QStringList method;
+            while (block.isValid()) {
+                method.prepend(block.text());
+                if (method.first().trimmed().startsWith(".method ")) break;
+                block = block.previous();
+            }
+            const auto info = Insight::registerHelp(method, method.size() - 1, column);
+            if (!info.isEmpty()) return info;
+        }
+    }
     if (m_Overview.root.isEmpty()) {
         return {};
     }
@@ -609,7 +634,7 @@ bool SourceCodeEdit::viewportEvent(QEvent *event)
             handleCursorPositionChanged();
         }
     }
-    if (m_Completer && event->type() == QEvent::ToolTip) {
+    if (event->type() == QEvent::ToolTip) {
         auto help = static_cast<QHelpEvent *>(event);
         const auto cursor = cursorForPosition(help->pos());
         const auto tip = hoverText(cursor.blockNumber() + 1, cursor.positionInBlock());
@@ -781,6 +806,7 @@ QList<Smali::Diagnostic> SourceCodeEdit::diagnostics()
 
 bool SourceCodeEdit::save()
 {
+    if (isReadOnly()) return false;
     QSaveFile file(m_FilePath);
     if (!file.open(QIODevice::WriteOnly)) {
         return false;

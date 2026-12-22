@@ -88,6 +88,20 @@ On macOS use Command in place of Ctrl. Quick open supports fuzzy file names and 
 
 Use **Settings → Appearance** to change the theme, font, density or whitespace display while files are open. Enable **Reduce motion** to disable animated scrolling and transitions. Select **Tools** in the status bar to check versions or configure paths.
 
+### Workspace customization
+
+Use **View → Customize workspace** to search keyboard shortcuts, change or clear a binding, and choose which toolbar and status bar controls are visible. Resolve conflicting bindings before saving. **Restore defaults** resets the pending choices. Frequently used commands move up in the command palette.
+
+Drag a tool window by its title to dock it on another edge or group it with another panel. Use its pop-out button to float or dock it. **View → Reset panel layout** restores the initial arrangement. **Settings** filters categories as you type. **Appearance** offers system, light and dark themes, four accent choices and two densities.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+Shift+N | Open an APK |
+| Ctrl+Tab | Switch between recent editors and tool windows. Repeat to advance, then press Enter |
+| F11 | Toggle the centered Zen layout |
+| Alt+7 | Toggle Logcat |
+| Ctrl+F10 | Build, sign, install, launch and follow logs |
+
 ### Editing and navigation
 
 - Click the left edge of the line number area to bookmark a line. Use the arrows to collapse or expand a section. Matching brackets highlight at the cursor. **View** controls indentation guides and the clickable minimap.
@@ -122,12 +136,28 @@ Open a decoded APK project and choose **Project → Application properties** (Ct
 
 Review the changed files before **Apply** or **Apply and build**. APK Studio keeps one local backup per project path. **Restore last change** previews the reversal and stops if an affected file has changed since the edit. Rebuild after restoring to refresh the output APK.
 
+### Resource manager
+
+Select a decoded project and choose **Project → Resource manager**. Save any open changes when prompted.
+
+- **Strings** shows one column per existing configuration. Double-click an editable cell to change its value or add a missing translation. **Translation issues** filters for missing cells and different formatting placeholders. Check styled strings in the XML editor.
+- **Colors** shows swatches for simple values and local color references. Enter a reference or use **Pick color**.
+- **Drawables, layouts and fonts** groups previews by resource folder. Choose a font and enter sample text. XML previews approximate common layouts, shapes and vector paths. Custom views, device-specific styles and complex drawables may look different on Android.
+- **Uses** opens a matching location in XML or Smali. **No references** filters by direct references found during the scan. Dynamic lookups may be missing and large scans can be partial. Review results before removing anything.
+- **Export** saves visible table rows as JSON. Each resource has a map of qualifiers, with an empty key for the default. **Import** stages matching edits from this format. In the gallery, select multiple assets to export, keeping the `res/` folders. Import a folder with matching paths to replace raster images. Edit XML and nine-patch files separately.
+
+Use **Apply** to review the files and confirm the changes. This uses the same single backup as Application properties. Use **Application properties → Restore last change** to revert the latest batch.
+
 ### Navigating Smali
 
 Open a `.smali` file and use **Navigate** or right-click in the editor. Completion is also available under **Edit**.
 
 | Command | Shortcut | What it does |
 | --- | --- | --- |
+| Switch Java / Smali | Ctrl+Alt+J | Open the matching class and jump to the method when its signature is unique. |
+| Related files | Ctrl+Alt+U | Browse the source counterpart, manifest entries, referenced resources and layout usages. |
+| Edit line note | Ctrl+Alt+M | Add or edit a local note at the caret. Leave it empty to remove it. |
+| Rename private member | Shift+F6 | Review the declaration and Smali references before renaming a private method or field. |
 | Complete Smali | Ctrl+Space | Suggest local instructions and labels, project classes and inherited members. |
 | Toggle line comment | Ctrl+/ | Add or remove `#` on the current line or selected lines. |
 | Type hierarchy | Ctrl+Alt+T | Browse parents, interfaces, subclasses and implementers. |
@@ -140,6 +170,14 @@ Open a `.smali` file and use **Navigate** or right-click in the editor. Completi
 | Quick fix | Alt+Enter | Insert a missing `.end method`, remove a stray one or remove invalid register declarations in abstract or native methods. |
 
 For `Lpkg/Example;->run(I)V`, place the cursor on `Example` to look up the class or on `run` to look up that exact overload. Searches include unsaved edits and skip comments and quoted strings. Member lookup walks superclasses and interfaces in the project. Inherited references count toward the declaring member. Overrides and overloads keep separate counts. External library definitions are available only when their Smali sources are present.
+
+**Switch Java / Smali** uses the project's Java sources when available. If Java is missing, the configured decompiler can generate a temporary read-only preview from the current Smali buffer. Java sources can be stale after edits. If a method has no unique signature match, navigation opens the class. **Class structure** includes the outer class, nested classes, fields, methods and indexed direct subclasses.
+
+Hover over an instruction for operand help or a register for its inferred type and debug name. Register hints use nearby instructions and can be incomplete at branch targets. Toggle inline register and resource hints with **View → Editor hints**. Line notes are stored locally and move with edits in the open document. Notes on Smali declarations also follow their symbol when the file is reloaded. Save the file to persist moved positions.
+
+Place the caret on a resource ID, XML reference or resource constant and choose **Navigate → Go to resource** or **Find resource usages**. Hover for a value or supported image preview. Searches include open edits and direct references in XML, Smali and Java. Dynamic lookups can be missed. Save changes to resource definitions to refresh the catalog.
+
+Save Smali changes before renaming. Constructors, native methods and non-private members are excluded. Review reflective calls, native code and generated Java separately. Applying a rename replaces the last project backup.
 
 Hover over a class, method or field to see its declaration and location. Click the reference count above a declaration to browse its uses. Toggle these hints under **View → Smali reference counts**. Counts include unsaved changes and refresh in the background.
 
@@ -171,9 +209,21 @@ Select a serial to see the model and Android version when available. Right-click
 
 Transfers, installs and reboot requests use the background task controls in Console. Cancelling a task cannot undo a completed transfer or a reboot already requested.
 
+### Logcat and device tools
+
+Select an online device in **Device manager** and click **Logcat**, or choose an installed app and click **Logcat** to filter by package. **Project → Build and run** uses the selected build settings and device, then opens logs for the launched package. A successful launch request does not guarantee the app stays running.
+
+Choose a package or toggle **Project** to follow the active decoded project. Combine priority, tag, PID or process name, and text or regular expression filters. Process matching is best effort, especially for short-lived processes. Expand a crash and double-click a stack frame to open matching Smali in a decoded project. A source line is used when debug information is available.
+
+Logcat keeps up to 5,000 lines in memory. **Pause** freezes the view while collection continues. **Clear** only clears local messages. **Export** writes the filtered lines. **Stop** ends the stream. Logs can contain private information, so check them before sharing.
+
+**Device info** shows system, CPU, memory, storage, display and battery details. **Screenshot** previews a capture before saving the full PNG. **Record screen** captures an MP4 for up to three minutes. Choose **Stop and save** to finish early. Device and Android restrictions apply. If the transfer fails, check the reported temporary device path.
+
 ### Package inspector and DEX files
 
 Use **File → Inspect APK or splits** to select APKs or an `.apks`, `.apkm` or `.xapk` archive. You can also inspect a package from the Open APK dialog before decoding it. APK Studio reads the binary manifest, resources and DEX files directly. Set `ANDROID_HOME` to an Android SDK with Build Tools for signature checks and as a fallback for metadata. APK Studio also looks beside SDK Platform Tools.
+
+Inspection opens in an editor tab and loads in the background. Inspect another APK in a separate tab and use **Float** to compare them side by side. **Return inspector to editor** puts the same view back. Local inspector tabs remember filters, selected entries and scroll positions across sessions. Temporary APKs pulled from a device stay available while their tab is open and are excluded from session restoration.
 
 Select an APK to inspect it without creating a project. The inspector caches decoded resources, DEX indexes and Java previews in memory. Reopening a file after its size or modification time changes loads a fresh copy.
 
@@ -182,9 +232,13 @@ Select an APK to inspect it without creating a project. The inspector caches dec
 | Overview | Check the package, version, launcher, SDK levels, permissions, architectures and size breakdown. |
 | XML | Select the compiled manifest or another XML file. Type a query and press Enter to move between matches. |
 | Resources | Filter the resource table by ID, type, name, configuration or value. Double-click an XML path to open it. |
+| Contents | Explore the archive by path, preview assets, or open XML and DEX files. |
+| Search | Find text in the manifest, resources, classes and strings across DEX files. Double-click to open a result. Refine searches that reach 5,000 results. |
 | DEX | Choose a DEX file, filter classes and select a field or method. Browse instructions by offset or open the Java preview for a method. |
 | Strings | Filter the selected DEX string pool. Double-click a direct `const-string` use to jump to that instruction. A string can also appear in metadata without a direct use. |
 | Signing | Review signature schemes, signer details, key information and certificate fingerprints. Verification needs Java and the SDK verifier. |
+
+Right-click a compiled resource ID in XML to show its resource table entries. Double-click a resource path to inspect XML or preview the asset. **DEX → Open Smali** looks for the selected class and method in open decoded projects, preferring the active project.
 
 In **DEX → Java**, APK Studio runs the configured JADX tool on the selected class and displays the method matching the selected signature. The result is a read-only approximation. Some synthetic or renamed methods have no matching preview.
 

@@ -114,6 +114,7 @@ void MainWindow::setupBuildTools(QToolBar *top)
     options->addAction(m_ActionBuild);
     options->addAction(tr("Build and sign…"), this, [this] { buildProject(BuildMode::Sign); });
     options->addAction(m_ActionDeploy);
+    options->addAction(m_ActionRun);
     options->addAction(tr("Clean and rebuild…"), this, [this] { buildProject(BuildMode::Clean); });
     options->addSeparator();
     options->addAction(tr("Build settings…"), this, [this] { buildProject(BuildMode::Configure); });
@@ -250,6 +251,7 @@ void MainWindow::attachNotifications()
     history->setPopupMode(QToolButton::InstantPopup);
     history->setMenu(m_Notifications);
     statusBar()->addPermanentWidget(history);
+    m_StatusItems[tr("Notifications")] = history;
 }
 
 void MainWindow::notifyUser(const QString &message, const QString &path)
@@ -396,7 +398,8 @@ void MainWindow::buildProject(BuildMode mode)
 {
     const auto folder = activeProjectFolder();
     if (m_Task || !QFileInfo(QDir(folder).filePath("apktool.yml")).isFile() || folder.isEmpty()) return;
-    const bool deploy = mode == BuildMode::Deploy;
+    const bool run = mode == BuildMode::Run;
+    const bool deploy = mode == BuildMode::Deploy || run;
     const bool sign = mode == BuildMode::Sign;
     const bool dex = QFileInfo::exists(QDir(folder).filePath(".apkstudio-dex"));
     QStringList arguments;
@@ -430,7 +433,7 @@ void MainWindow::buildProject(BuildMode mode)
                 QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Save) != QMessageBox::Save) return;
         for (const auto i : modified) if (!saveTab(i)) return;
     }
-    struct BuildResult { QString output, error; };
+    struct BuildResult { QString output, error, package; };
     auto data = std::make_shared<BuildResult>();
     if (dex) {
         startTask(tr("Building DEX…"), folder, [=](const ToolTask::Progress &) {
@@ -444,12 +447,20 @@ void MainWindow::buildProject(BuildMode mode)
         });
         return;
     }
-    startTask(deploy ? tr("Build, sign and install") : sign ? tr("Build and sign") : tr("Building APK…"), folder,
+    startTask(run ? tr("Build and run") : deploy ? tr("Build, sign and install") : sign ? tr("Build and sign") : tr("Building APK…"), folder,
         [=](const ToolTask::Progress &report) {
-            if (deploy) return ApkRecompileWorker::deploy(folder, arguments, serial, report, data->output, data->error);
+            if (deploy) {
+                if (!ApkRecompileWorker::deploy(folder,arguments,serial,report,data->output,data->error)) return false;
+                if (!run) return true;
+                report(95,tr("Launching installed app…"));
+                Packages::Part part;
+                if (!Packages::inspect(data->output,part,data->error,false)) return false;
+                data->package = part.package;
+                return Packages::launch(serial,part.package,data->error);
+            }
             if (sign) return ApkRecompileWorker::buildSigned(folder, arguments, report, data->output, data->error);
             return ApkRecompileWorker::build(folder, arguments, data->output, data->error);
-        }, [this, folder, data, deploy, sign, serial](ToolTask::Result result) {
+        }, [this, folder, data, deploy, sign, serial, run](ToolTask::Result result) {
             if (!data->output.isEmpty() && QFileInfo(data->output).isFile()) {
                 m_OutputPath = data->output;
                 m_OutputSign->setVisible(!deploy && !sign);
@@ -458,6 +469,10 @@ void MainWindow::buildProject(BuildMode mode)
             }
             if (result == ToolTask::Cancelled) return tr("Build cancelled.");
             if (result == ToolTask::Failed) return data->error.isEmpty() ? tr("Build failed. See Console.") : data->error;
+            if (run) {
+                showLogs(serial,data->package);
+                return tr("Launched %1 on %2.").arg(data->package,serial);
+            }
             return deploy ? tr("Installed on %1.").arg(serial) : tr("Built %1").arg(QFileInfo(m_OutputPath).fileName());
         });
 }

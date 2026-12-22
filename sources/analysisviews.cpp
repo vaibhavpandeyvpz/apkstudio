@@ -1,4 +1,12 @@
 #include "apkanalysis.h"
+#include "apkbinary.h"
+#include "resourcepreview.h"
+#include <QPushButton>
+#include <QMenu>
+#include <QScrollBar>
+#include <QTextBlock>
+#include <QTreeWidget>
+#include <QRegularExpression>
 #include "themedsyntaxhighlighter.h"
 #include "studio.h"
 
@@ -172,6 +180,7 @@ class Pages final : public QObject, public Inspector {
     QSharedPointer<const Dex> data;
     int method = -1, generation = 0, xmlRequest = 0, dexRequest = 0, javaRequest = 0;
     QString selectedDex;
+    QVariantMap resourceState, archiveState;
     Code decoded;
     bool javaStarted = false;
 
@@ -191,6 +200,239 @@ class Pages final : public QObject, public Inspector {
         return widget;
     }
 
+    QTreeWidget *archive;
+    QLabel *preview, *findStatus;
+    List *hits;
+    QLineEdit *query, *archiveFilter;
+    QWidget *archivePage;
+    int previewRequest = 0;
+    QVariantMap pending;
+    struct Hit { QString kind, entry, text; int row; };
+    QList<Hit> matches;
+    std::shared_ptr<std::atomic_bool> cancelled;
+
+    void previewEntry(const QString &entry) {
+        const int request = ++previewRequest;
+        preview->setText(tr("Reading…"));
+        async([entry, file = path, resources = res] {
+            QMap<QString,QString> values;
+            if (resources && entry.endsWith(".xml")) for (const auto &r : resources->rows) {
+                if (r.config.isEmpty() || r.config == "default") {
+                    values["@" + r.type + "/" + r.name] = r.value;
+                    values["@" + hexId(r.id)] = r.value;
+                }
+            }
+            QImage result;
+            auto c = ResourcePreview::color(entry,values);
+            if (entry.startsWith('#') && c.isValid()) {
+                result = QImage(180,90,QImage::Format_ARGB32);
+                result.fill(c);
+            } else if (entry.endsWith(".xml")) {
+                QString error;
+                result = ResourcePreview::render(xmlFile(file,entry,error).toUtf8(),values);
+            } else if (entry.contains(QRegularExpression("\\.(png|webp|gif|jpe?g|bmp)$",QRegularExpression::CaseInsensitiveOption))) {
+                try {
+                    QZipReader zip(file);
+                    result = ResourcePreview::render(readEntry(zip,entry,12*1024*1024),values);
+                } catch (const QString &) {}
+            }
+            return result;
+        }, [this,request,entry](const QImage &image) {
+            if (request != previewRequest) return;
+            if (image.isNull()) preview->setText(entry.left(300));
+            else preview->setPixmap(QPixmap::fromImage(image));
+        });
+    }
+
+    void openEntry(const QString &entry) {
+        if (files->findText(entry) >= 0) {
+            files->setCurrentText(entry);
+            tabs->setCurrentWidget(xmlPage);
+        } else if (dexFiles->findText(entry) >= 0) {
+            dexFiles->setCurrentText(entry);
+            tabs->setCurrentWidget(codePage);
+        } else {
+            tabs->setCurrentWidget(archivePage);
+            previewEntry(entry);
+        }
+    }
+
+    void archiveUi() {
+        archivePage = add("folder",tr("Contents"));
+        auto layout = page(archivePage);
+        archiveFilter = search(tr("Filter files by path"));
+        layout->addWidget(archiveFilter);
+        auto split = new QSplitter;
+        layout->addWidget(split,1);
+        archive = new QTreeWidget;
+        archive->setHeaderLabels({tr("Archive contents"),tr("Size")});
+        archive->setUniformRowHeights(true);
+        archive->header()->setStretchLastSection(false);
+        archive->header()->setSectionResizeMode(0,QHeaderView::Stretch);
+        split->addWidget(archive);
+        preview = label(tr("Select an image or layout for a preview."));
+        preview->setWordWrap(true);
+        preview->setAlignment(Qt::AlignCenter);
+        preview->setMinimumWidth(120);
+        preview->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
+        split->addWidget(preview);
+        split->setSizes({510,340});
+        layout->addWidget(label(tr("Double-click XML or DEX to open it. Layout and vector previews are approximate.")));
+        connect(archive,&QTreeWidget::currentItemChanged,this,[this](QTreeWidgetItem *item) {
+            if (item) previewEntry(item->data(0,Qt::UserRole).toString());
+        });
+        connect(archive,&QTreeWidget::itemActivated,this,[this](QTreeWidgetItem *item) {
+            if (item && !item->childCount()) openEntry(item->data(0,Qt::UserRole).toString());
+        });
+        connect(archiveFilter,&QLineEdit::textChanged,this,[this](const QString &text) {
+            std::function<bool(QTreeWidgetItem *)> filter = [&](QTreeWidgetItem *item) {
+                bool match = item->data(0,Qt::UserRole).toString().contains(text,Qt::CaseInsensitive);
+                for (int i=0; i<item->childCount(); ++i) match |= filter(item->child(i));
+                item->setHidden(!match);
+                if (!text.isEmpty() && match) item->setExpanded(true);
+                return match;
+            };
+            for (int i=0; i<archive->topLevelItemCount(); ++i) filter(archive->topLevelItem(i));
+        });
+    }
+
+    void loadArchive() {
+        archive->clear();
+        archiveFilter->clear();
+        preview->setText(tr("Select an image or layout for a preview."));
+        async([file = path] {
+            QZipReader zip(file);
+            return zip.fileInfoList();
+        },[this](const auto &entries) {
+            QHash<QString,QTreeWidgetItem *> folders;
+            for (const auto &entry : entries) {
+                if (!entry.isFile || entry.filePath.count('/') > 40) continue;
+                auto parent = archive->invisibleRootItem();
+                QString prefix;
+                auto parts = entry.filePath.split('/');
+                const auto name = parts.takeLast();
+                for (const auto &part : parts) {
+                    prefix += part + '/';
+                    if (!folders.contains(prefix)) {
+                        auto node = new QTreeWidgetItem(parent,{part});
+                        node->setIcon(0,Studio::icon("folder"));
+                        node->setData(0,Qt::UserRole,prefix);
+                        folders.insert(prefix,node);
+                    }
+                    parent = folders.value(prefix);
+                }
+                auto item = new QTreeWidgetItem(parent,{name,QLocale().formattedDataSize(entry.size)});
+                item->setData(0,Qt::UserRole,entry.filePath);
+                item->setIcon(0,Studio::fileIcon(QFileInfo(name)));
+            }
+            if (!archiveFilter->text().isEmpty()) archiveFilter->textChanged(archiveFilter->text());
+            if (!archiveState.isEmpty()) {
+                const auto expanded = archiveState["folders"].toStringList();
+                for (const auto &name : expanded) if (folders.contains(name)) folders[name]->setExpanded(true);
+                const auto name = archiveState["entry"].toString();
+                for (QTreeWidgetItemIterator it(archive); *it && !name.isEmpty(); ++it) {
+                    if ((*it)->data(0,Qt::UserRole).toString()==name) { archive->setCurrentItem(*it); break; }
+                }
+                archive->verticalScrollBar()->setValue(archiveState["archiveOffset"].toInt());
+                archiveState.clear();
+            }
+        });
+    }
+
+    void findUi() {
+        auto layout = page(add("search",tr("Search")));
+        query = search(tr("Search manifest, resources, class names and strings in all DEX files"));
+        auto row = new QHBoxLayout;
+        layout->addLayout(row);
+        row->addWidget(query,1);
+        auto submit = new QPushButton(Studio::icon("search"),tr("Search"));
+        row->addWidget(submit);
+        hits = new List({tr("Type"),tr("File"),tr("Match")}, "Package matches");
+        hits->setColumnWidth(1,185);
+        layout->addWidget(hits,1);
+        findStatus = label(tr("Enter a search term. Double-click any result to open it."));
+        layout->addWidget(findStatus);
+        connect(query,&QLineEdit::returnPressed,submit,&QPushButton::click);
+        connect(submit,&QPushButton::clicked,this,[this] {
+            if (cancelled) *cancelled = true;
+            hits->clear();
+            const auto text = query->text().trimmed();
+            if (text.isEmpty()) { findStatus->setText(tr("Enter a search term.")); return; }
+            cancelled = std::make_shared<std::atomic_bool>(false);
+            QStringList entries;
+            for (int i=0; i<dexFiles->count(); ++i) entries << dexFiles->itemText(i);
+            findStatus->setText(tr("Searching…"));
+            async([file = path,entries,text,stop = cancelled] {
+                QList<Hit> result;
+                auto full = [&] { return stop->load() || result.size() >= 5000; };
+                auto r = resources(file);
+                auto lines = r->manifest.split('\n');
+                for (int i=0; i<lines.size() && !full(); ++i)
+                    if (lines[i].contains(text,Qt::CaseInsensitive)) result << Hit{"XML","AndroidManifest.xml",lines[i].trimmed(),i};
+                for (int i=0; i<r->rows.size() && !full(); ++i) {
+                    const auto &v = r->rows[i];
+                    auto value = hexId(v.id)+" "+v.type+"/"+v.name+" "+v.value;
+                    if (value.contains(text,Qt::CaseInsensitive)) result << Hit{"Resource","resources.arsc",value.left(600),i};
+                }
+                for (const auto &entry : entries) {
+                    if (full()) break;
+                    auto d = dex(file,entry);
+                    for (int i=0; i<d->classes.size() && !full(); ++i) {
+                        auto value = className(d->classes[i]);
+                        if (value.contains(text,Qt::CaseInsensitive)) result << Hit{"Class",entry,value,i};
+                    }
+                    for (int i=0; i<d->strings.size() && !full(); ++i)
+                        if (d->strings[i].contains(text,Qt::CaseInsensitive)) result << Hit{"String",entry,d->strings[i].left(600),i};
+                }
+                return result;
+            },[this,stop = cancelled](const auto &result) {
+                if (*stop) return;
+                matches = result;
+                hits->items->reset(matches.size(),[this](int i,int col) {
+                    auto &h = matches[i];
+                    return col == 0 ? h.kind : col == 1 ? h.entry : h.text;
+                });
+                findStatus->setText(matches.size()==5000 ? tr("First 5,000 results. Refine the search.") : tr("%1 results").arg(matches.size()));
+            });
+        });
+        connect(hits,&QTreeView::activated,this,[this] {
+            if (hits->row()<0) return;
+            auto hit = matches.at(hits->row());
+            if (hit.kind == "XML") {
+                openEntry(hit.entry);
+                xml->setTextCursor(QTextCursor(xml->document()->findBlockByNumber(hit.row)));
+                xml->centerCursor();
+            } else if (hit.kind == "Resource") {
+                tabs->setCurrentWidget(resourcePage);
+                resourceFilter->clear();
+                values->items->filter({});
+                values->pick(hit.row);
+            } else {
+                const bool cls = hit.kind=="Class";
+                auto filter = cls ? classFilter : stringFilter;
+                filter->clear();
+                (cls ? classes : strings)->items->filter({});
+                pending.clear();
+                pending[cls ? "class" : "string"] = hit.row;
+                loadDex(hit.entry);
+                tabs->setCurrentWidget(cls ? codePage : stringsPage);
+                if (data) restoreDex();
+            }
+        });
+    }
+
+    void restoreDex() {
+        classes->pick(pending.value("class",-1).toInt());
+        if (pending.contains("member")) members->pick(pending["member"].toInt());
+        strings->pick(pending.value("string",-1).toInt());
+        if (pending.contains("detail")) detail->setCurrentIndex(pending["detail"].toInt());
+        for (auto w : {classes,members,strings}) {
+            if (pending.contains(w->objectName())) w->verticalScrollBar()->setValue(pending[w->objectName()].toInt());
+        }
+        instructions->verticalScrollBar()->setValue(pending.value("offset").toInt());
+        pending.clear();
+    }
+
     void resourcesUi() {
         xmlPage = add("code", tr("XML"));
         auto layout = page(xmlPage);
@@ -203,6 +445,24 @@ class Pages final : public QObject, public Inspector {
         tools->addWidget(find, 1);
         layout->addLayout(tools);
         xml = source("Decoded XML", "xml");
+        xml->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(xml,&QWidget::customContextMenuRequested,this,[this](QPoint pos) {
+            std::unique_ptr<QMenu> menu(xml->createStandardContextMenu());
+            const auto cursor = xml->cursorForPosition(pos);
+            const auto line = cursor.block().text();
+            static const QRegularExpression id(R"(@(0x[\da-fA-F]{8}))");
+            for (auto it = id.globalMatch(line);it.hasNext();) {
+                auto m = it.next();
+                if (cursor.positionInBlock()<m.capturedStart() || cursor.positionInBlock()>m.capturedEnd()) continue;
+                menu->addAction(Studio::icon("palette"),tr("Show %1 in resources").arg(m.captured()),this,[this,key=m.captured(1)] {
+                    tabs->setCurrentWidget(resourcePage);
+                    resourceFilter->setText(key);
+                    values->items->filter(key);
+                    if (!values->items->rows.isEmpty()) values->pick(values->items->rows.first());
+                });
+            }
+            menu->exec(xml->mapToGlobal(pos));
+        });
         layout->addWidget(xml, 1);
         connect(files, &QComboBox::currentIndexChanged, this, [this] { readXml(); });
         connect(find, &QLineEdit::returnPressed, this, [this,find] {
@@ -225,11 +485,13 @@ class Pages final : public QObject, public Inspector {
         layout->addWidget(resourceStatus);
         connect(values, &QTreeView::activated, this, [this] {
             if (!res || values->row() < 0) return;
-            const int index = files->findText(res->rows.at(values->row()).value);
-            if (index >= 0) {
-                files->setCurrentIndex(index);
-                tabs->setCurrentWidget(xmlPage);
+            const auto value = res->rows.at(values->row()).value;
+            if (value.startsWith("@0x")) {
+                resourceFilter->setText(value.mid(1));
+                return;
             }
+            if (value.startsWith("res/") || value.startsWith('#')) { openEntry(value); return; }
+            if (files->findText(value)>=0) openEntry(value);
         });
     }
 
@@ -237,15 +499,18 @@ class Pages final : public QObject, public Inspector {
         const auto entry = files->currentText();
         const int request = ++xmlRequest;
         if (!res || entry.isEmpty()) return;
-        if (entry == "AndroidManifest.xml") { xml->setPlainText(res->manifest); return; }
+        auto display = [this,request,offset=resourceState.value("xmlOffset",0).toInt()](const QString &result) {
+            if (request != xmlRequest) return;
+            xml->setPlainText(result);
+            xml->verticalScrollBar()->setValue(offset);
+        };
+        if (entry == "AndroidManifest.xml") { display(res->manifest); return; }
         xml->setPlainText(tr("Decoding XML…"));
         async([path = path,entry] {
             QString error;
             auto result = xmlFile(path, entry, error);
             return error.isEmpty() ? result : error;
-        }, [this,request](const QString &result) {
-            if (request == xmlRequest) xml->setPlainText(result);
-        });
+        }, display);
     }
 
     void dexUi() {
@@ -257,6 +522,15 @@ class Pages final : public QObject, public Inspector {
         tools->addWidget(dexFiles);
         classFilter = search(tr("Filter classes"));
         tools->addWidget(classFilter, 1);
+        auto smali = new QPushButton(Studio::icon("code"),tr("Open Smali"));
+        tools->addWidget(smali);
+        connect(smali,&QPushButton::clicked,this,[this] {
+            if (!data || classes->row()<0 || !openSource) {
+                summary->setText(tr("Select a class and open its decoded project to navigate to Smali."));
+                return;
+            }
+            openSource(data->classes.at(classes->row()),method >= 0 ? data->definitions.at(method).signature : QString());
+        });
         layout->addLayout(tools);
         auto split = new QSplitter;
         auto left = new QSplitter(Qt::Vertical);
@@ -424,6 +698,7 @@ class Pages final : public QObject, public Inspector {
 
     void loadDex(const QString &entry) {
         if (entry.isEmpty() || entry == selectedDex) return;
+        if (pending.contains("dex") && pending["dex"] != entry) pending.clear();
         selectedDex = entry;
         const int request = ++dexRequest;
         for (auto box : {dexFiles,stringFiles}) {
@@ -449,6 +724,7 @@ class Pages final : public QObject, public Inspector {
                 if (col == 1) return QString::number(data->uses.value(i).size());
                 return data->strings.at(i);
             },stringFilter->text());
+            if (!pending.isEmpty()) restoreDex();
             summary->setText(tr("%1 classes   ·   %2 defined methods   ·   Offsets in 16-bit code units")
                 .arg(data->classes.size()).arg(data->definitions.size()));
             stringStatus->setText(tr("%1 strings   ·   Direct const-string uses   ·   Double-click a use to open the instruction")
@@ -466,8 +742,10 @@ class Pages final : public QObject, public Inspector {
 public:
     explicit Pages(QTabWidget *parent) : QObject(parent), tabs(parent) {
         resourcesUi();
+        archiveUi();
         dexUi();
         stringsUi();
+        findUi();
         signingPage = add("signature", tr("Signing"));
         auto signing = page(signingPage);
         certificates = new List({tr("Verification"),tr("Result")}, "Signing details");
@@ -481,9 +759,52 @@ public:
         });
     }
 
+    ~Pages() override { if (cancelled) *cancelled = true; }
+
+    QVariantMap state() const override {
+        QVariantMap s = {{"tab",tabs->currentIndex()}, {"classFilter",classFilter->text()},
+            {"stringFilter",stringFilter->text()}, {"resourceFilter",resourceFilter->text()},
+            {"archiveFilter",archiveFilter->text()}, {"query",query->text()},
+            {"xml",files->currentText()}, {"dex",dexFiles->currentText()}, {"class",classes->row()},
+            {"member",members->row()}, {"string",strings->row()}, {"detail",detail->currentIndex()},
+            {"offset",instructions->verticalScrollBar()->value()}, {"resource",values->row()}};
+        QStringList expanded;
+        for (QTreeWidgetItemIterator it(archive,QTreeWidgetItemIterator::HasChildren); *it; ++it)
+            if ((*it)->isExpanded()) expanded << (*it)->data(0,Qt::UserRole).toString();
+        s["folders"] = expanded;
+        if (archive->currentItem()) s["entry"] = archive->currentItem()->data(0,Qt::UserRole);
+        s["archiveOffset"] = archive->verticalScrollBar()->value();
+        s["xmlOffset"] = xml->verticalScrollBar()->value();
+        for (auto w : {classes,members,strings,values}) s[w->objectName()] = w->verticalScrollBar()->value();
+        return s;
+    }
+
+    void restore(const QVariantMap &s) override {
+        if (s.isEmpty()) return;
+        archiveState = resourceState = pending = s;
+        classFilter->setText(s["classFilter"].toString());
+        resourceFilter->setText(s["resourceFilter"].toString());
+        stringFilter->setText(s["stringFilter"].toString());
+        archiveFilter->setText(s["archiveFilter"].toString());
+        query->setText(s["query"].toString());
+        dexFiles->setCurrentText(s["dex"].toString());
+        tabs->setCurrentIndex(s["tab"].toInt());
+        if (!query->text().isEmpty() && tabs->currentWidget()->isAncestorOf(query)) query->returnPressed();
+    }
+
     void select(const QString &file, const QJsonObject &details) override {
+        pending.clear();
+        resourceState.clear();
+        archiveState.clear();
+        matches.clear();
+        if (cancelled) *cancelled = true;
+        hits->clear();
+        query->clear();
+        findStatus->clear();
+        ++previewRequest;
         ++generation;
         path = file;
+        loadArchive();
         selectedDex.clear();
         clearDex();
         resourceFilter->clear();
@@ -520,7 +841,7 @@ public:
             {
                 QSignalBlocker block(files);
                 files->addItems(res->xmlFiles);
-                files->setCurrentText("AndroidManifest.xml");
+                files->setCurrentText(resourceState.value("xml","AndroidManifest.xml").toString());
             }
             readXml();
             resourceStatus->setText(!res->tableError.isEmpty() ? res->tableError :
@@ -535,6 +856,11 @@ public:
                 default: return r.value;
                 }
             },resourceFilter->text());
+            if (!resourceState.isEmpty()) {
+                values->pick(resourceState.value("resource",-1).toInt());
+                values->verticalScrollBar()->setValue(resourceState.value(values->objectName()).toInt());
+                resourceState.clear();
+            }
         });
     }
 };

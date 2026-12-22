@@ -387,14 +387,20 @@ void Studio::initialize()
     }
 #endif
     applyTheme(QSettings().value("dark_theme", systemDark).toBool());
+    QObject::connect(qApp->styleHints(),&QStyleHints::colorSchemeChanged,qApp,[](Qt::ColorScheme scheme) {
+        if (!QSettings().contains("dark_theme") && scheme!=Qt::ColorScheme::Unknown)
+            applyTheme(scheme==Qt::ColorScheme::Dark);
+    });
 }
 
 void Studio::applyTheme(bool dark)
 {
-    qApp->styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    auto hints = qApp->styleHints();
+    if (QSettings().contains("dark_theme")) hints->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    else hints->setColorScheme(Qt::ColorScheme::Unknown);
     // Use a deeper green on light surfaces to keep small icons and links legible.
     const QString green = "#3ddc84";
-    const QMap<QString, QString> colors{
+    QMap<QString, QString> colors{
         {"@chrome", dark ? "#2b2e2c" : "#f3f5f4"}, {"@panel", dark ? "#252826" : "#f8faf9"},
         {"@base", dark ? "#1e201f" : "#ffffff"}, {"@text", dark ? "#e3e6e4" : "#242925"},
         {"@muted", dark ? "#abb4ae" : "#59645e"}, {"@disabled", dark ? "#777f7a" : "#939c96"},
@@ -405,6 +411,15 @@ void Studio::applyTheme(bool dark)
         {"@accent", dark ? green : "#006b39"}, {"@primary", dark ? green : "#00743d"},
         {"@onPrimary", dark ? "#092b19" : "#ffffff"}, {"@actionHover", dark ? "#62e69d" : "#005e32"}
     };
+    const int accent = QSettings().value("accent").toInt();
+    if (accent>0 && accent<=3) {
+        const QColor tint = (dark ? QStringList{"","#aab6ff","#55dbc9","#ffca73"} :
+                                      QStringList{"","#424eb2","#006a62","#885200"}).at(accent);
+        colors["@accent"] = colors["@primary"] = tint.name();
+        colors["@actionHover"] = (dark ? tint.lighter(110) : tint.darker(115)).name();
+        colors["@selection"] = (dark ? tint.darker(310) : QColor::fromHsl(tint.hslHue(),110,224)).name();
+        colors["@onPrimary"] = dark ? "#141614" : "#ffffff";
+    }
     QPalette palette = qApp->style()->standardPalette();
     palette.setColor(QPalette::Window, QColor(colors["@chrome"]));
     palette.setColor(QPalette::Button, QColor(colors["@panel"]));
@@ -440,7 +455,7 @@ QListWidget#SettingsNav::item { padding: 6px 8px; }
 QCheckBox, QRadioButton { padding: 2px 0; }
 QWidget#TaskBar QPushButton { padding: 3px 9px; }
 QPushButton { padding: 3px 9px; }
-QTabWidget#Editors QTabBar::tab { padding: 6px 8px 2px; }
+QTabWidget#Editors > QTabBar::tab { padding: 6px 8px 2px; }
 QTabWidget#InspectorTabs QTabBar::tab { padding: 5px 9px 3px; }
 QHeaderView::section { padding: 4px; }
 )";

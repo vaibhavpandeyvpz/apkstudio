@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QHash>
+#include <functional>
+#include <QVariantMap>
 #include <QJsonObject>
 #include <QSharedPointer>
 #include <QStringList>
@@ -61,6 +63,9 @@ QString javaPreview(const QString &path, const QString &entry, const Method &met
 class Inspector {
 public:
     virtual ~Inspector() = default;
+    std::function<void(const QString &,const QString &)> openSource;
+    virtual QVariantMap state() const = 0;
+    virtual void restore(const QVariantMap &state) = 0;
     virtual void select(const QString &path, const QJsonObject &details) = 0;
 };
 Inspector *addPages(QTabWidget *tabs);

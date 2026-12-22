@@ -2,6 +2,10 @@
 #include "packages.h"
 #include "apkanalysis.h"
 #include <QTabWidget>
+#include <QCryptographicHash>
+#include <QProgressBar>
+#include <QStatusBar>
+#include "sourcecodeedit.h"
 #include "studio.h"
 #include "deviceselectiondialog.h"
 #include <QApplication>
@@ -101,27 +105,87 @@ void MainWindow::openDex(const QString &path)
     });
 }
 
-void MainWindow::inspectPackages(const QStringList &paths, bool temporary, bool allowOpen)
+bool MainWindow::reopenInspector(const QString &id)
 {
-    if (paths.isEmpty() || m_Task) return;
-    auto owner = QApplication::activeModalWidget();
-    QDialog dialog(owner ? owner : this);
-    dialog.setObjectName("PackageInspector");
-    dialog.setWindowTitle(tr("Package inspector"));
-    dialog.resize(1060, 700);
-    QTemporaryDir work;
-    QList<Packages::Part> parts;
-    QString error;
+    if (!id.startsWith("inspect:/")) return false;
+    const auto paths = m_SavedInspections.value(id).toMap().value("paths").toStringList();
+    if (paths.isEmpty()) return false;
+    for (const auto &path : paths) if (!QFileInfo(path).isFile()) return false;
+    inspectPackages(paths);
+    return true;
+}
+
+void MainWindow::inspectPackages(const QStringList &paths, std::shared_ptr<QTemporaryDir> temporary)
+{
+    if (paths.isEmpty()) return;
+    const auto hash = QCryptographicHash::hash(paths.join(QChar::Null).toUtf8(), QCryptographicHash::Sha256).toHex();
+    auto name = QFileInfo(paths.first()).fileName();
+    const auto id = "inspect:/" + QString::fromLatin1(hash) + "/" + name;
+    if (findTabWidget(id)) return openFile(id);
+    auto host = new QWidget;
+    host->setObjectName("PackageInspector");
+    host->setProperty("workspaceId", id);
+    host->setProperty("ephemeral", bool(temporary));
+    host->setProperty("paths", paths);
+    auto layout = new QVBoxLayout(host);
+    layout->setContentsMargins(10, 8, 10, 8);
+    auto status = plain(tr("Reading %1…").arg(name));
+    auto progress = new QProgressBar;
+    progress->setRange(0,0);
+    layout->addWidget(status);
+    layout->addWidget(progress);
+    layout->addStretch();
+    const auto icon = Studio::icon("package_2");
+    auto item = new QStandardItem(icon, name);
+    item->setData(id, Qt::UserRole + 1);
+    item->setToolTip(paths.join("\n").toHtmlEscaped());
+    m_ModelOpenFiles->appendRow(item);
+    m_SplitActive = false;
+    int i = m_TabEditors->addTab(host, icon, name.replace("&","&&"));
+    m_TabEditors->setTabToolTip(i, paths.first());
+    m_TabEditors->setCurrentIndex(i);
+    m_CentralStack->setCurrentIndex(1);
+    m_InspectorStates[host] = [paths] { return QVariantMap{{"paths",paths}}; };
+
     const bool archive = paths.size() == 1 && !paths.first().endsWith(".apk", Qt::CaseInsensitive);
-    if (!run(dialog.parentWidget(), tr("Inspect packages"), [&](const ToolTask::Progress &report) {
+    struct Result { QList<Packages::Part> parts; QString error; };
+    auto work = archive ? std::make_shared<QTemporaryDir>() : temporary;
+    auto job = new QFutureWatcher<Result>(host);
+    connect(job, &QFutureWatcherBase::finished, host, [=] {
+        auto result = job->result();
+        job->deleteLater();
+        if (m_TabEditors->indexOf(host) < 0) return;
+        progress->hide();
+        if (!result.error.isEmpty() || result.parts.isEmpty()) {
+            status->setText(tr("Cannot inspect %1. %2").arg(name, result.error));
+            status->setWordWrap(true);
+            return;
+        }
+        delete progress;
+        delete status;
+        delete layout->takeAt(0);
+        populateInspector(host, result.parts, bool(work));
+    });
+    // Keep pulled APKs and extracted splits alive for the lifetime of the tab.
+    connect(host, &QObject::destroyed, this, [work] {});
+    job->setFuture(QtConcurrent::run([paths, archive, work] {
+        Result result;
         QStringList inputs;
         if (archive) {
-            if (!work.isValid() || !Packages::unpack(paths.first(), work.path(), inputs, error)) return false;
+            if (!work->isValid()) result.error = work->errorString();
+            else if (!Packages::unpack(paths.first(), work->path(), inputs, result.error)) return result;
         } else inputs = paths;
-        return Packages::load(inputs, parts, report, error);
-    }, error)) return;
+        if (result.error.isEmpty() && !Packages::load(inputs, result.parts, [](int,const QString &){}, result.error))
+            result.parts.clear();
+        return result;
+    }));
+}
 
-    auto layout = Studio::dialogLayout(&dialog);
+void MainWindow::populateInspector(QWidget *host, const QList<Packages::Part> &parts, bool copyFirst)
+{
+    auto layout = static_cast<QVBoxLayout *>(host->layout());
+    const auto id = host->property("workspaceId").toString();
+    const auto state = m_SavedInspections.value(id).toMap();
     auto header = new QHBoxLayout;
     auto icon = new QLabel;
     header->addWidget(icon);
@@ -153,8 +217,11 @@ void MainWindow::inspectPackages(const QStringList &paths, bool temporary, bool 
     tabs->setObjectName("InspectorTabs");
     tabs->addTab(info, Studio::icon("info"), tr("Overview"));
     auto explorer = ApkAnalysis::addPages(tabs);
+    explorer->openSource = [this](const QString &type, const QString &signature) {
+        openSmaliSource(type, signature);
+    };
     layout->addWidget(tabs, 1);
-    connect(entries, &QTreeWidget::currentItemChanged, &dialog, [&](QTreeWidgetItem *item) {
+    connect(entries, &QTreeWidget::currentItemChanged, host, [=](QTreeWidgetItem *item) {
         if (!item) return;
         const auto &part = parts.at(entries->indexOfTopLevelItem(item));
         const auto data = part.details;
@@ -163,7 +230,7 @@ void MainWindow::inspectPackages(const QStringList &paths, bool temporary, bool 
         const auto list = [&](const QString &key) { return data.value(key).toVariant().toStringList().join(", "); };
         info->clear();
         title->setText((value("name").isEmpty() ? part.name : value("name")) + "\n" + part.package);
-        icon->setPixmap(appIcon(part.icon, &dialog));
+        icon->setPixmap(appIcon(part.icon, host));
         const auto add = [info](const QString &key, const QString &value) {
             if (value.isEmpty()) return;
             auto row = new QTreeWidgetItem(info, {key, value});
@@ -185,8 +252,16 @@ void MainWindow::inspectPackages(const QStringList &paths, bool temporary, bool 
         add(tr("Verification"), value("verificationError"));
         for (const auto &permission : data.value("permissions").toArray()) add(tr("Permission"), permission.toString());
     });
-    entries->setCurrentItem(entries->topLevelItem(base));
+    entries->setCurrentItem(entries->topLevelItem(qBound(0,state.value("part",base).toInt(),int(parts.size())-1)));
+    explorer->restore(state);
+    m_InspectorStates[host] = [host, entries, explorer] {
+        auto state = explorer->state();
+        state["paths"] = host->property("paths");
+        state["part"] = entries->indexOfTopLevelItem(entries->currentItem());
+        return state;
+    };
     auto note = plain();
+    note->setWordWrap(true);
     layout->addWidget(note);
     auto actions = new QHBoxLayout;
     layout->addLayout(actions);
@@ -196,16 +271,15 @@ void MainWindow::inspectPackages(const QStringList &paths, bool temporary, bool 
     merge->setVisible(parts.size() > 1);
     actions->addStretch();
     auto open = button(actions, "folder_open", tr("Open selected…"));
-    open->setVisible(allowOpen);
-    auto close = button(actions, "close", tr("Close"));
-    connect(close, &QPushButton::clicked, &dialog, &QDialog::reject);
-    const auto selected = [&] {
+
+
+    const auto selected = [=] {
         QList<Packages::Part> chosen;
         for (int i = 0; i < parts.size(); ++i)
             if (entries->topLevelItem(i)->checkState(0) == Qt::Checked) chosen << parts.at(i);
         return chosen;
     };
-    const auto update = [&] {
+    const auto update = [=] {
         const auto chosen = selected();
         const auto warning = Packages::validate(chosen, true);
         note->setText(warning.isEmpty() ? tr("%1 selected · Package, version and signing certificate verified.").arg(chosen.size()) : warning);
@@ -213,13 +287,14 @@ void MainWindow::inspectPackages(const QStringList &paths, bool temporary, bool 
         install->setEnabled(warning.isEmpty());
         save->setEnabled(!chosen.isEmpty());
     };
-    connect(entries, &QTreeWidget::itemChanged, &dialog, update);
+    connect(entries, &QTreeWidget::itemChanged, host, update);
     update();
-    connect(save, &QPushButton::clicked, &dialog, [&] {
+    connect(save, &QPushButton::clicked, host, [=] {
+        QString error;
         const auto chosen = selected();
-        const auto folder = destination(&dialog, chosen.first().package);
+        const auto folder = destination(host, chosen.first().package);
         if (folder.isEmpty()) return;
-        if (run(&dialog, tr("Export APKs"), [&](const ToolTask::Progress &) {
+        if (run(host, tr("Export APKs"), [&](const ToolTask::Progress &) {
             QTemporaryDir stage(QFileInfo(folder).dir().filePath(".export-XXXXXX"));
             if (!stage.isValid()) return false;
             for (const auto &part : chosen) {
@@ -234,38 +309,62 @@ void MainWindow::inspectPackages(const QStringList &paths, bool temporary, bool 
             return true;
         }, error)) note->setText(tr("Exported to %1").arg(folder));
     });
-    connect(install, &QPushButton::clicked, &dialog, [&] {
-        DeviceSelectionDialog device(&dialog);
+    connect(install, &QPushButton::clicked, host, [=] {
+        QString error;
+        DeviceSelectionDialog device(host);
         if (device.exec() != QDialog::Accepted) return;
         const auto serial = device.selectedDeviceSerial();
         const auto chosen = selected();
-        if (run(&dialog, tr("Install packages"), [&](const ToolTask::Progress &) {
+        if (run(host, tr("Install packages"), [&](const ToolTask::Progress &) {
             return Packages::install(serial, chosen, error);
         }, error)) note->setText(tr("Installed on %1").arg(serial));
         updateBuildActions();
     });
-    connect(merge, &QPushButton::clicked, &dialog, [&] {
+    connect(merge, &QPushButton::clicked, host, [=] {
+        QString error;
         const auto chosen = selected();
-        const auto output = QFileDialog::getSaveFileName(&dialog, tr("Save new signed APK"),
+        const auto output = QFileDialog::getSaveFileName(host, tr("Save new signed APK"),
             chosen.first().package + "-merged.apk", tr("Android packages (*.apk)"));
         if (output.isEmpty()) return;
-        if (run(&dialog, tr("Merge configuration splits"), [&](const ToolTask::Progress &progress) {
+        if (run(host, tr("Merge configuration splits"), [&](const ToolTask::Progress &progress) {
             return Packages::merge(chosen, output, progress, error);
         }, error)) note->setText(tr("Signed APK saved to %1").arg(output));
     });
-    connect(open, &QPushButton::clicked, &dialog, &QDialog::accept);
-    if (dialog.exec() != QDialog::Accepted) return;
-    const auto &part = parts.at(entries->indexOfTopLevelItem(entries->currentItem()));
-    QString path = part.path;
-    if (temporary || archive) {
-        path = QFileDialog::getSaveFileName(this, tr("Save APK before opening"), part.name, tr("Android package (*.apk)"));
-        if (path.isEmpty()) return;
-        if (!QFile::copy(part.path, path)) {
-            QMessageBox::warning(this, tr("Open APK"), tr("Choose a new APK filename."));
-            return;
+    auto compare = button(header, "open_in_new", tr("Float"));
+    connect(compare, &QPushButton::clicked, host, [=] {
+        auto window = new QDialog(host);
+        window->setWindowTitle(title->text().section('\n',0,0));
+        window->setWindowFlag(Qt::WindowMaximizeButtonHint);
+        window->setAttribute(Qt::WA_DeleteOnClose);
+        window->resize(920,620);
+        auto box = new QVBoxLayout(window);
+        box->addWidget(tabs);
+        compare->setEnabled(false);
+        auto back = new QPushButton(tr("Return inspector to editor"));
+        layout->insertWidget(2, back, 1);
+        connect(back, &QPushButton::clicked, window, &QDialog::close);
+        connect(window, &QDialog::finished, host, [=] {
+            back->deleteLater();
+            layout->insertWidget(2, tabs, 1);
+            tabs->show();
+            compare->setEnabled(true);
+        });
+        window->show();
+    });
+    connect(open, &QPushButton::clicked, host, [=] {
+        if (!entries->currentItem()) return;
+        const auto &part = parts.at(entries->indexOfTopLevelItem(entries->currentItem()));
+        QString path = part.path;
+        if (copyFirst) {
+            path = QFileDialog::getSaveFileName(this, tr("Save APK before opening"), part.name, tr("Android package (*.apk)"));
+            if (path.isEmpty()) return;
+            if (!QFile::copy(part.path, path)) {
+                QMessageBox::warning(this, tr("Open APK"), tr("Choose a new APK filename."));
+                return;
+            }
         }
-    }
-    openApkFile(path);
+        openApkFile(path);
+    });
 }
 
 namespace {
@@ -277,8 +376,8 @@ struct Inventory {
 class AppsWindow final : public QDialog {
     Q_DECLARE_TR_FUNCTIONS(AppsWindow)
 public:
-    using Inspector = std::function<void(const QStringList &)>;
-    AppsWindow(QWidget *owner, const QString &serial, Inspector inspect)
+    using Inspector = std::function<void(const QStringList &, std::shared_ptr<QTemporaryDir>)>;
+    AppsWindow(QWidget *owner, const QString &serial, Inspector inspect, std::function<void(QString)> logs)
         : QDialog(owner), serial(serial), inspect(inspect)
     {
         setWindowTitle(tr("Installed apps · %1").arg(serial));
@@ -331,6 +430,13 @@ public:
         auto actions = new QHBoxLayout;
         view = button(actions, "info", tr("Inspect…"));
         save = button(actions, "download", tr("Pull APKs…"));
+        log = button(actions, "list_alt", tr("Logcat"));
+        connect(log,&QPushButton::clicked,this,[this,logs] {
+            const auto id = current().package;
+            if (id.isEmpty()) return;
+            hide();
+            logs(id);
+        });
         actions->addStretch();
         launch = button(actions, "play_arrow", tr("Launch"));
         stop = button(actions, "stop", tr("Force stop"));
@@ -347,7 +453,7 @@ public:
             auto copyId = menu.addAction(Studio::icon("content_copy"), tr("Copy package name"));
             auto copyPath = menu.addAction(tr("Copy base APK path"));
             menu.addSeparator();
-            for (auto b : {view, save, launch, stop, toggle, remove}) {
+            for (auto b : {view, save, log, launch, stop, toggle, remove}) {
                 auto action = menu.addAction(b->icon(), b->text());
                 action->setEnabled(b->isEnabled());
                 connect(action, &QAction::triggered, b, &QPushButton::click);
@@ -449,7 +555,7 @@ private:
         delay.stop();
         const auto app = current();
         const bool valid = !app.package.isEmpty();
-        for (auto b : {view, save, toggle}) b->setEnabled(valid);
+        for (auto b : {view, save, log, toggle}) b->setEnabled(valid);
         for (auto b : {launch, stop}) b->setEnabled(valid && !app.disabled);
         remove->setEnabled(valid && !app.system);
         remove->setToolTip(app.system ? tr("System apps can be disabled if Android allows it.") : QString());
@@ -518,12 +624,12 @@ private:
     {
         const auto app = current();
         if (app.package.isEmpty()) return;
-        QTemporaryDir temp;
-        if (open && !temp.isValid()) {
-            QMessageBox::warning(this, tr("Inspect app"), temp.errorString());
+        auto temp = std::make_shared<QTemporaryDir>();
+        if (open && !temp->isValid()) {
+            QMessageBox::warning(this, tr("Inspect app"), temp->errorString());
             return;
         }
-        const auto folder = open ? temp.filePath("apks") : destination(this, app.package);
+        const auto folder = open ? temp->filePath("apks") : destination(this, app.package);
         QString error;
         if (folder.isEmpty() || !run(this, tr("Pull %1").arg(app.package), [&](const ToolTask::Progress &progress) {
             return Packages::pull(serial, app.package, folder, progress, error, app.user);
@@ -531,7 +637,8 @@ private:
         if (open) {
             QStringList paths;
             for (const auto &file : QDir(folder).entryInfoList({"*.apk"}, QDir::Files)) paths << file.absoluteFilePath();
-            inspect(paths);
+            inspect(paths, temp);
+            hide();
         } else {
             QMessageBox done(QMessageBox::Information, tr("APKs saved"), QDir::toNativeSeparators(folder),
                              QMessageBox::Close, this);
@@ -582,7 +689,7 @@ private:
     QComboBox *type;
     QTreeWidget *tree;
     QLabel *icon, *title, *subtitle, *count;
-    QPushButton *refresh, *view, *save, *launch, *stop, *toggle, *remove;
+    QPushButton *refresh, *view, *save, *log, *launch, *stop, *toggle, *remove;
 };
 }
 
@@ -591,11 +698,47 @@ void MainWindow::installedApps(const QString &serial)
     const auto name = "InstalledAppsWindow-" + serial;
     auto window = findChild<QDialog *>(name);
     if (!window) {
-        window = new AppsWindow(this, serial, [this](const QStringList &paths) { inspectPackages(paths, true); });
+        window = new AppsWindow(this, serial, [this](const QStringList &paths, auto temp) { inspectPackages(paths, temp); },
+                                [this,serial](const QString &id) { showLogs(serial,id); });
         window->setObjectName(name);
     }
     if (window->isMinimized()) window->showNormal();
     window->show();
     window->raise();
     window->activateWindow();
+}
+
+void MainWindow::openSmaliSource(QString type, const QString &method, int line)
+{
+    if (!(type.startsWith('L') && type.endsWith(';'))) type = "L" + type.replace('.','/') + ";";
+    const auto suffix = "/" + type.mid(1,type.size()-2) + ".smali";
+    const auto root = activeProjectFolder();
+    QString path;
+    for (const auto &file : std::as_const(m_Index.files)) {
+        if (!file.endsWith(suffix)) continue;
+        path = file;
+        if (projectForFile(file) == root) break;
+    }
+    if (path.isEmpty()) {
+        statusBar()->showMessage(tr("No decoded source for %1. Open the matching project first.").arg(type),7000);
+        return;
+    }
+    openFile(path);
+    auto edit = qobject_cast<SourceCodeEdit *>(findTabWidget(path));
+    if (!edit || method.isEmpty()) return;
+    const auto lines = edit->toPlainText().split('\n');
+    int first = 0;
+    bool inside = false;
+    for (int i=0; i<lines.size(); ++i) {
+        auto s = lines[i].trimmed();
+        if (s.startsWith(".method ")) {
+            auto signature = s.section('#',0,0).simplified().section(' ',-1);
+            inside = method.contains('(') ? signature == method : signature.section('(',0,0) == method;
+            if (inside && !first) first = i+1;
+            if (inside && !line) break;
+        }
+        if (s.startsWith(".end method")) inside = false;
+        if (inside && line && s == ".line "+QString::number(line)) { first = i+1; break; }
+    }
+    if (first) edit->gotoLine(first);
 }

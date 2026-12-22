@@ -3,6 +3,7 @@
 #include <QDialog>
 #include <QFutureWatcher>
 #include "smalinavigation.h"
+#include "sourceinsight.h"
 
 class QLabel;
 class QTreeWidget;
@@ -16,6 +17,7 @@ class SmaliNavigationDialog : public QDialog
     Q_OBJECT
 public:
     explicit SmaliNavigationDialog(Smali::Lookup lookup, QWidget *parent);
+    void showLocations(const QString &root, const QString &title, const Insight::Hits &hits);
     void showDiagnostics(const QList<Smali::Diagnostic> &problems);
     void showSymbols(const QString &path, const QString &source);
     void search(const QString &root, const QHash<QString, QString> &buffers, const QString &symbol, const Smali::Overview &data = {});

@@ -6,6 +6,7 @@
 #include <QMap>
 #include <QTextBlock>
 #include "smalinavigation.h"
+#include "sourceinsight.h"
 
 class QCompleter;
 class QTimer;
@@ -55,6 +56,12 @@ public:
     const QMap<int, QString> &outline() const { return m_Outline; }
     bool reload();
     void persistBookmarks();
+    Insight::Catalog resources;
+    void setHintsVisible(bool on);
+    QString noteAt(int row) const;
+    void setNote(int row, const QString &text);
+    void loadNotes();
+    void persistNotes();
     void setOverview(const Smali::Overview &overview, bool showCounts);
     int lensHeight(const QTextBlock &block) const;
     QString hoverText(int line, int column) const;
@@ -82,6 +89,9 @@ private:
     bool m_ShowSticky = true;
     QMap<int, QList<SearchMatch>> m_SearchHits;
     QList<QTextCursor> m_SelectionHistory;
+    bool m_Hints = true;
+    QMap<int, QString> m_Registers;
+    QList<QPair<QTextCursor, QString>> m_Notes;
     QMap<int, QString> m_Messages;
     QMap<int, QString> m_Methods;
     QSet<int> m_ChangedRows;

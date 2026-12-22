@@ -24,6 +24,7 @@ public:
 
 signals:
     void targetChanged();
+    void logsRequested(const QString &serial);
     void applicationsRequested(const QString &serial);
     void installRequested(const QString &apk, const QString &serial);
     void taskFinished(const QString &serial, const QString &message, ToolTask::Result result);
@@ -56,6 +57,7 @@ private:
     DeviceExplorer *m_Explorer = nullptr;
     QPushButton *m_Browse;
     QPushButton *m_Apps;
+    QPushButton *m_Logs, *m_Capture, *m_Record, *m_Info;
     QPushButton *m_Install;
     QPushButton *m_Shell;
     QPushButton *m_Push;

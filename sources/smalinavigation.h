@@ -28,6 +28,7 @@ struct Overview {
 
 QFuture<Overview> overview(const QString &root, const QHash<QString, QString> &buffers,
                            const Overview &previous = {});
+QString maskLiterals(const QString &line);
 QString declarationName(const QString &line, QString owner);
 
 struct Call {

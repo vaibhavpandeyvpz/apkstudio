@@ -1,4 +1,5 @@
 #include "devicemanager.h"
+#include "deviceconsole.h"
 #include "deviceexplorer.h"
 #include "processutils.h"
 #include "studio.h"
@@ -144,6 +145,14 @@ DeviceManager::DeviceManager(QWidget *parent) : QWidget(parent)
     m_Target = button(3, 0, "my_location", tr("Use for builds"));
     m_Target->setToolTip(tr("Remember this device for build and install"));
     m_Reboot = button(3, 1, "restart", tr("Reboot"));
+    m_Logs = button(4, 0, "list_alt", tr("Logcat"));
+    m_Info = button(4, 1, "info", tr("Device info…"));
+    m_Capture = button(5, 0, "image", tr("Screenshot…"));
+    m_Record = button(5, 1, "play_arrow", tr("Record screen…"));
+    connect(m_Logs,&QPushButton::clicked,this,[this] { emit logsRequested(selected().serial); });
+    connect(m_Info,&QPushButton::clicked,this,[this] { DeviceConsole::details(this,selected().serial,false); });
+    connect(m_Capture,&QPushButton::clicked,this,[this] { DeviceConsole::details(this,selected().serial,true); });
+    connect(m_Record,&QPushButton::clicked,this,[this] { DeviceConsole::record(this,selected().serial); });
     auto menu = new QMenu(m_Reboot);
     m_Reboot->setMenu(menu);
     const auto mode = [this, menu](const QString &name, const QString &label) {
@@ -353,6 +362,10 @@ void DeviceManager::updateActions()
     for (auto button : {m_Apps, m_Browse, m_Install, m_Push, m_Pull, m_Shell, m_Reboot, m_Target}) button->setVisible(!empty);
     setFocusProxy(empty ? m_Empty : m_List);
     const bool target = device.online() && device.serial == QSettings().value("last_device").toString();
+    for (auto b : {m_Logs,m_Info,m_Capture,m_Record}) {
+        b->setVisible(!empty);
+        b->setEnabled(device.online());
+    }
     m_Browse->setEnabled(device.canTransfer());
     m_Apps->setEnabled(device.online() && !m_Busy);
     if (m_Explorer && m_Explorer->isVisible()) m_Explorer->sync();

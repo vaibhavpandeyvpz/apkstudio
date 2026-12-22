@@ -84,6 +84,12 @@ set(SOURCES
     sources/apkresources.cpp
     sources/apkdex.cpp
     sources/analysisviews.cpp
+    sources/sourceinsight.cpp
+    sources/insightactions.cpp
+    sources/resourcepreview.cpp
+    sources/resourcemanager.cpp
+    sources/deviceconsole.cpp
+    sources/customize.cpp
     sources/packagemerge.cpp
     sources/packagecli.cpp
     sources/packageviews.cpp
@@ -359,5 +365,11 @@ if(BUILD_TESTING)
     if(WIN32 AND IS_DIRECTORY "$ENV{SystemRoot}/Fonts")
         set_property(TEST EditorTests APPEND PROPERTY ENVIRONMENT "QT_QPA_FONTDIR=$ENV{SystemRoot}/Fonts")
     endif()
+    get_property(editor_environment TEST EditorTests PROPERTY ENVIRONMENT)
+    foreach(scale IN ITEMS 1.25 1.5 1.75 2)
+        add_test(NAME InterfaceScale-${scale} COMMAND EditorTests iconLabelAlignment resourcePreviews customization)
+        set_tests_properties(InterfaceScale-${scale} PROPERTIES
+            ENVIRONMENT "${editor_environment};QT_SCALE_FACTOR=${scale}" TIMEOUT 30)
+    endforeach()
 endif()
 

@@ -7,7 +7,7 @@ class QComboBox;
 class QLineEdit;
 class QPushButton;
 
-enum class BuildMode { Build, Clean, Sign, Deploy, Configure };
+enum class BuildMode { Build, Clean, Sign, Deploy, Run, Configure };
 
 class BuildDialog : public QDialog
 {

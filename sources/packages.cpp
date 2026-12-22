@@ -444,6 +444,14 @@ bool pull(const QString &serial, const QString &package, const QString &folder,
     return true;
 }
 
+bool launch(const QString &serial, const QString &package, QString &error)
+{
+    Installed app;
+    app.package = package;
+    app.user = currentUser(serial, error);
+    return !app.user.isEmpty() && deviceAction(serial, app, "launch", error);
+}
+
 bool deviceAction(const QString &serial, const Installed &app, const QString &operation, QString &error)
 {
     const auto &package = app.package;

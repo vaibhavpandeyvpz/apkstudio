@@ -56,6 +56,7 @@ void MainWindow::checkDisk()
     const auto paths = m_CheckAll || m_PendingPaths.isEmpty() ? m_DiskState.keys() : m_PendingPaths.values();
     m_PendingPaths.clear();
     m_CheckAll = false;
+    bool resourcesChanged = false;
     for (const auto &path : paths) {
         auto widget = findTabWidget(path);
         if (!widget) {
@@ -72,6 +73,7 @@ void MainWindow::checkDisk()
         if (m_IgnoredState.contains(path) && m_IgnoredState.value(path) == state) {
             continue;
         }
+        resourcesChanged |= path.contains("/res/") && path.endsWith(".xml");
         const auto name = QFileInfo(path).fileName();
         if (!state.isEmpty() && !tabModified(widget) && reloadWidget(widget, path)) {
             watchFile(path);
@@ -87,6 +89,7 @@ void MainWindow::checkDisk()
                 : tr("%1 changed on disk. Your edits are preserved. Use File → Reload from disk to discard them.").arg(name));
         }
     }
+    if (resourcesChanged) indexProjects();
 }
 
 bool MainWindow::canOverwrite(const QString &path)
@@ -188,12 +191,12 @@ void MainWindow::changeFile(const QString &path, bool rename, bool remove)
     }
     if (rename || remove) {
         QSettings settings;
-        auto bookmarks = settings.value("editor_bookmarks").toMap();
-        const auto marks = bookmarks.take(path);
-        if (rename && marks.isValid()) {
-            bookmarks.insert(target, marks);
+        for (const auto key : {"editor_bookmarks", "editor_notes"}) {
+            auto entries = settings.value(key).toMap();
+            const auto marks = entries.take(path);
+            if (rename && marks.isValid()) entries.insert(target, marks);
+            settings.setValue(key, entries);
         }
-        settings.setValue("editor_bookmarks", bookmarks);
     }
     refreshProjectFiles(remove ? path : target);
     if (!remove && (!rename || index >= 0)) {
@@ -228,7 +231,11 @@ void MainWindow::indexProjects()
         }
         index.files.removeDuplicates();
         index.folders.removeDuplicates();
-        task.addResult(std::move(index));
+        for (const auto &root : roots) {
+            if (task.isCanceled()) break;
+            index.resources[root] = Insight::catalog(root, index.files, [&] { return task.isCanceled(); });
+        }
+        if (!task.isCanceled()) task.addResult(std::move(index));
         task.finish();
     });
 }

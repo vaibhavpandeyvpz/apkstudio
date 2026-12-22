@@ -17,7 +17,7 @@
 BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *parent, BuildMode mode)
     : QDialog(parent), m_Major(apktoolMajor)
 {
-    const bool deploy = mode == BuildMode::Deploy;
+    const bool deploy = mode == BuildMode::Deploy || mode == BuildMode::Run;
     const bool sign = mode == BuildMode::Sign;
     const bool configure = mode == BuildMode::Configure;
     setWindowTitle(tr("Build %1").arg(QDir(folder).dirName()));
@@ -56,7 +56,7 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
         m_Debug->setToolTip(tr("Detect the Apktool version in Settings before using this option."));
     }
     if (deploy || sign) {
-        setWindowTitle(deploy ? tr("Build, sign and install") : tr("Build and sign"));
+        setWindowTitle(mode == BuildMode::Run ? tr("Build and run") : deploy ? tr("Build, sign and install") : tr("Build and sign"));
         const auto key = QSettings().value("signing_keystore").toString();
         auto signing = new QLabel(key.isEmpty() ? tr("Default debug key") : QDir::toNativeSeparators(key), this);
         signing->setTextFormat(Qt::PlainText);

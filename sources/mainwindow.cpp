@@ -7,6 +7,7 @@
 #include <QEvent>
 #include <QDir>
 #include <QDockWidget>
+#include <QStyleHints>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -146,6 +147,9 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
     } else {
         resize(settings.value("app_size", QSize(WINDOW_WIDTH, WINDOW_HEIGHT)).toSize());
     }
+    tabifyDockWidget(m_DockConsole,m_DockLog);
+    m_DockLog->hide();
+    setupCustomization();
     const QVariant state = settings.value("dock_state");
     if (!state.isValid() || !restoreState(state.toByteArray(), 1)) {
         resizeDocks({m_DockProject}, {280}, Qt::Horizontal);
@@ -154,6 +158,7 @@ MainWindow::MainWindow(const QMap<QString, QString> &versions, QWidget *parent)
         m_DockProject->hide();
     }
 
+    applyCustomization();
     // Ensure main window gets focus instead of search boxes
     setFocus();
     
@@ -274,7 +279,7 @@ QMenuBar *MainWindow::buildMenuBar()
 {
     auto menubar = new QMenuBar(this);
     auto file = menubar->addMenu(tr("&File"));
-    m_ActionApk = file->addAction(Studio::icon("package_2"), tr("Open APK..."), QKeySequence::New, this, &MainWindow::handleActionApk);
+    m_ActionApk = file->addAction(Studio::icon("package_2"), tr("Open APK..."), Qt::CTRL | Qt::SHIFT | Qt::Key_N, this, &MainWindow::handleActionApk);
     file->addAction(Studio::icon("info"), tr("Inspect APK or splits…"), this, [this] {
         if (m_Task) return;
         const auto paths = QFileDialog::getOpenFileNames(this, tr("Inspect APK or splits"), {},
@@ -351,6 +356,7 @@ QMenuBar *MainWindow::buildMenuBar()
     file->addAction(tr("Reopen closed tab"), Qt::CTRL | Qt::SHIFT | Qt::Key_T, this, [this] {
         while (!m_ClosedTabs.isEmpty()) {
             const auto path = m_ClosedTabs.takeLast();
+            if (reopenInspector(path)) break;
             if (QFileInfo(path).isFile()) {
                 openFile(path);
                 break;
@@ -397,9 +403,28 @@ QMenuBar *MainWindow::buildMenuBar()
     addDock(m_DockConsole, "code", Qt::ALT | Qt::Key_4);
     addDock(m_DockOutline, "account_tree", Qt::ALT | Qt::Key_3);
     addDock(m_DockProblems, "warning", Qt::ALT | Qt::Key_5);
+    addDock(m_DockLog, "list_alt", Qt::ALT | Qt::Key_7);
     addDock(m_DockDevices, "android", Qt::ALT | Qt::Key_6);
     addDock(m_DockTerminal, "terminal", Qt::ALT | Qt::Key_F12);
     setupEditorActions(edit, navigate, view);
+    view->addAction(Studio::icon("settings"),tr("Customize workspace…"),this,&MainWindow::customize);
+    view->addAction(tr("Quick switcher"),Qt::CTRL | Qt::Key_Tab,this,&MainWindow::quickSwitch);
+    view->addAction(tr("Reset panel layout"),this,[this] {
+        if (!m_FocusState.isEmpty()) toggleFocusMode();
+        restoreState(m_DefaultLayout,1);
+        m_DockConsole->hide();
+        m_DockFiles->hide();
+        m_DockProject->show();
+    });
+    view->addAction(tr("Zen mode"),Qt::Key_F11,this,[this] {
+        if (!m_FocusState.isEmpty()) { toggleFocusMode(); return; }
+        setProperty("zen",true);
+        toggleFocusMode();
+        menuBar()->hide();
+        statusBar()->hide();
+        const int inset = qMax(0,(width()-980)/2);
+        centralWidget()->setContentsMargins(inset,0,inset,0);
+    });
     view->addAction(tr("Focus mode"), Qt::CTRL | Qt::SHIFT | Qt::Key_F11, this, &MainWindow::toggleFocusMode);
     view->addSeparator();
     m_ActionCounts = view->addAction(tr("Smali reference counts"));
@@ -420,6 +445,10 @@ QMenuBar *MainWindow::buildMenuBar()
     m_ActionDeploy = project->addAction(Studio::icon("deployed_code"), tr("Build, sign and install..."),
         Qt::CTRL | Qt::SHIFT | Qt::Key_B, this, [this] { buildProject(BuildMode::Deploy); });
     m_ActionDeploy->setEnabled(false);
+    m_ActionRun = project->addAction(Studio::icon("play_arrow"), tr("Build and run…"), Qt::CTRL | Qt::Key_F10,
+        this, [this] { buildProject(BuildMode::Run); });
+    m_ActionRun->setEnabled(false);
+    project->addAction(Studio::icon("palette"), tr("Resource manager…"), this, &MainWindow::resourcesWindow);
     project->addSeparator();
     m_ActionSign = project->addAction(Studio::icon("signature"), tr("Sign / export"), this, &MainWindow::handleActionSign);
     m_ActionSign->setEnabled(false);
@@ -470,6 +499,10 @@ QDockWidget *MainWindow::buildProjectsDock()
     connect(&m_FileIndexJob, &QFutureWatcherBase::finished, this, [this] {
         if (m_FileIndexJob.isCanceled()) return;
         m_Index = m_FileIndexJob.result();
+        for (auto editor : findChildren<SourceCodeEdit *>()) {
+            editor->source()->resources = m_Index.resources.value(projectForFile(editor->filePath()));
+            editor->viewport()->update();
+        }
         if (!m_SearchProjects->text().isEmpty()) handleProjectsSearchChanged(m_SearchProjects->text());
         scheduleProblems();
     });
@@ -536,6 +569,8 @@ QStatusBar *MainWindow::buildStatusBar(const QMap<QString, QString> &versions)
     menu->addAction(Studio::icon("settings"), tr("Configure tools..."), this, [this] { showSettings(1); });
     tools->setMenu(menu);
     statusbar->addPermanentWidget(tools);
+    m_StatusItems = {{tr("Status messages"),m_StatusMessage},{tr("File type and encoding"),m_StatusType},
+                     {tr("Cursor position"),m_StatusCursor},{tr("Tools"),tools}};
     return statusbar;
 }
 
@@ -566,10 +601,18 @@ void MainWindow::closeEvent(QCloseEvent *event)
     saveSession();
     QStringList files;
     for (int i = 0; i < m_TabEditors->count(); ++i) {
-        files << m_TabEditors->tabToolTip(i);
+        auto page = m_TabEditors->widget(i);
+        auto id = tabId(i);
+        if (page->property("ephemeral").toBool()) continue;
+        if (m_InspectorStates.contains(page)) m_SavedInspections[id] = m_InspectorStates.value(page)();
+        files << id;
     }
+    QVariantMap inspections;
+    for (const auto &id : files)
+        if (m_SavedInspections.contains(id)) inspections[id] = m_SavedInspections[id];
+    settings.setValue("inspections", inspections);
     settings.setValue("open_files", files);
-    settings.setValue("active_file", m_TabEditors->tabToolTip(m_TabEditors->currentIndex()));
+    settings.setValue("active_file", tabId(m_TabEditors->currentIndex()));
     settings.sync();
 }
 
@@ -584,7 +627,15 @@ static QString editorPath(QWidget *widget)
     if (auto image = qobject_cast<ImageViewerWidget *>(widget)) {
         return image->filePath();
     }
-    return {};
+    return widget ? widget->property("workspaceId").toString() : QString();
+}
+
+QString MainWindow::tabId(int index) const
+{
+    auto w = m_TabEditors->widget(index);
+    if (!w) return {};
+    auto id = w->property("workspaceId").toString();
+    return id.isEmpty() ? m_TabEditors->tabToolTip(index) : id;
 }
 
 int MainWindow::findTabIndex(const QString &path)
@@ -636,8 +687,9 @@ void MainWindow::openApkFile(const QString &apkPath)
     if (apkPath.endsWith(".dex", Qt::CaseInsensitive)) return openDex(apkPath);
     if (!apkPath.endsWith(".apk", Qt::CaseInsensitive)) return inspectPackages({apkPath});
     ApkDecompileDialog dialog(QDir::toNativeSeparators(apkPath), this, apktoolMajor());
-    connect(&dialog, &ApkDecompileDialog::inspectRequested, this, [this, apkPath] {
-        inspectPackages({apkPath}, false, false);
+    connect(&dialog, &ApkDecompileDialog::inspectRequested, this, [this, apkPath, &dialog] {
+        dialog.reject();
+        inspectPackages({apkPath});
     });
     if (dialog.exec() != QDialog::Accepted) {
         return;
@@ -700,6 +752,7 @@ void MainWindow::updateBuildActions()
     const bool dex = !folder.isEmpty() && QFileInfo::exists(QDir(folder).filePath(".apkstudio-dex"));
     m_ActionBuild->setText(dex ? tr("Build DEX…") : tr("Build APK"));
     m_ActionBuild->setEnabled(enabled);
+    m_ActionRun->setEnabled(enabled && !dex);
     m_ActionDeploy->setEnabled(enabled && !dex);
     if (m_BuildOptions) {
         for (auto action : m_BuildOptions->actions())
@@ -787,7 +840,7 @@ void MainWindow::handleActionCloseAll()
 {
     int i = m_TabEditors->count();
     for (int j = --i; j >= 0; j--) {
-        if (m_Pinned.contains(m_TabEditors->tabToolTip(j))) continue;
+        if (m_Pinned.contains(tabId(j))) continue;
         if (!confirmClose(j)) {
             return;
         }
@@ -866,6 +919,7 @@ void MainWindow::handleActionFolder()
 
 QString MainWindow::projectForFile(const QString &path) const
 {
+    if (path.isEmpty() || path.startsWith("inspect:/")) return {};
     QString best;
     for (int i = 0; i < m_ProjectsTree->topLevelItemCount(); ++i) {
         const QDir root(m_ProjectsTree->topLevelItem(i)->data(0, Qt::UserRole + 2).toString());
@@ -1176,7 +1230,8 @@ void MainWindow::showSettings(int page)
     if ((new SettingsDialog(page, this))->exec() != QDialog::Accepted) {
         return;
     }
-    Studio::applyTheme(QSettings().value("dark_theme", Studio::dark()).toBool());
+    if (!QSettings().contains("dark_theme")) qApp->styleHints()->setColorScheme(Qt::ColorScheme::Unknown);
+    Studio::applyTheme(QSettings().value("dark_theme", qApp->styleHints()->colorScheme()==Qt::ColorScheme::Dark).toBool());
     applyPreferences();
     m_EditConsole->setFont(Studio::editorFont());
     for (auto block = m_EditConsole->document()->begin(); block.isValid(); block = block.next()) {
@@ -1328,7 +1383,7 @@ void MainWindow::handleCommandStarting(const QString &exe, const QStringList &ar
 void MainWindow::handleCursorPositionChanged()
 {
     auto edit = activeEditor();
-    m_StatusCursor->setVisible(edit);
+    m_StatusCursor->setVisible(edit && !m_StatusCursor->property("hiddenByUser").toBool());
     if (edit) {
         const auto cursor = edit->textCursor();
         m_StatusCursor->setText(tr("Ln %1, Col %2").arg(cursor.blockNumber() + 1).arg(cursor.positionInBlock() + 1));
@@ -1451,6 +1506,13 @@ void MainWindow::handleTabChanged(const int index)
     for (auto action : std::as_const(m_TextActions)) {
         action->setEnabled(edit);
     }
+    const bool code = edit && (edit->filePath().endsWith(".java") || edit->filePath().endsWith(".smali"));
+    m_SwitchSource->setEnabled(code);
+    m_LineNote->setEnabled(edit && !edit->isReadOnly());
+    for (auto action : std::as_const(m_ResourceActions)) {
+        action->setEnabled(edit && !edit->source()->property("ephemeral").toBool()
+                           && (code || edit->filePath().endsWith(".xml")));
+    }
     m_ClearSplit->setEnabled(m_Split);
     refreshOutline();
     auto hex = qobject_cast<HexEdit *>(widget);
@@ -1471,11 +1533,11 @@ void MainWindow::handleTabChanged(const int index)
     m_ActionRedo->setEnabled(false);
     m_ActionUndo->setEnabled(false);
     m_ActionFind->setEnabled(edit);
-    m_ActionReplace->setEnabled(edit);
-    m_ActionSave->setEnabled(edit || hex);
+    m_ActionReplace->setEnabled(edit && !edit->isReadOnly());
+    m_ActionSave->setEnabled((edit && !edit->isReadOnly()) || hex);
     updateSaveAll();
     m_ActionGoto->setEnabled(edit);
-    updateFileLocation(path);
+    updateFileLocation(widget && widget->property("workspaceId").isValid() ? widget->property("paths").toStringList().value(0) : path);
     updateWindowTitle();
     const bool smali = edit && path.endsWith(".smali", Qt::CaseInsensitive);
     updateSmaliOverview();
@@ -1488,12 +1550,12 @@ void MainWindow::handleTabChanged(const int index)
     m_EditorConnections.clear();
     if (edit) {
         m_EditorConnections << connect(edit, &QPlainTextEdit::copyAvailable, m_ActionCopy, &QAction::setEnabled);
-        m_EditorConnections << connect(edit, &QPlainTextEdit::copyAvailable, m_ActionCut, &QAction::setEnabled);
+        if (!edit->isReadOnly()) m_EditorConnections << connect(edit, &QPlainTextEdit::copyAvailable, m_ActionCut, &QAction::setEnabled);
         m_EditorConnections << connect(edit, &QPlainTextEdit::redoAvailable, m_ActionRedo, &QAction::setEnabled);
         m_EditorConnections << connect(edit, &QPlainTextEdit::undoAvailable, m_ActionUndo, &QAction::setEnabled);
         m_EditorConnections << connect(edit, &QPlainTextEdit::cursorPositionChanged, this, &MainWindow::handleCursorPositionChanged);
         bool selected = !edit->textCursor().selection().isEmpty();
-        m_ActionCut->setEnabled(selected);
+        m_ActionCut->setEnabled(selected && !edit->isReadOnly());
         m_ActionCopy->setEnabled(selected);
         m_ActionPaste->setEnabled(edit->canPaste());
         m_ActionRedo->setEnabled(edit->document()->isRedoAvailable());
@@ -1552,11 +1614,13 @@ void MainWindow::updateSaveAll()
 void MainWindow::removeTab(int index)
 {
     auto widget = m_TabEditors->widget(index);
-    const QString path = m_TabEditors->tabToolTip(index);
-    if (widget != m_PreviewTab) {
+    const QString path = tabId(index);
+    if (auto save = m_InspectorStates.take(widget); save && !widget->property("ephemeral").toBool())
+        m_SavedInspections[path] = save();
+    if (widget != m_PreviewTab && !widget->property("ephemeral").toBool()) {
         m_ClosedTabs.append(path);
         if (m_ClosedTabs.size() > 50) m_ClosedTabs.removeFirst();
-    } else {
+    } else if (widget == m_PreviewTab) {
         m_PreviewTab.clear();
     }
     m_Pinned.remove(path);
@@ -1763,22 +1827,8 @@ void MainWindow::openFile(const QString &path)
                     invalidateOverview(true);
                 }
             });
-            editor->setContextMenuPolicy(Qt::CustomContextMenu);
-            connect(editor, &QWidget::customContextMenuRequested, this, [this, editor](const QPoint &point) {
-                const auto selected = editor->textCursor();
-                const auto clicked = editor->cursorForPosition(point);
-                if (!selected.hasSelection() || clicked.position() < selected.selectionStart()
-                        || clicked.position() >= selected.selectionEnd()) {
-                    editor->setTextCursor(clicked);
-                }
-                auto menu = editor->createStandardContextMenu();
-                menu->addSeparator();
-                menu->addAction(m_ActionBack);
-                menu->addActions(m_SmaliActions);
-                menu->exec(editor->viewport()->mapToGlobal(point));
-                delete menu;
-            });
         }
+        if (widget) bindEditor(editor);
     } else {
         tryOpen(new HexEdit(this));
     }
@@ -1969,6 +2019,7 @@ bool MainWindow::saveTab(int i)
         return false;
     }
     watchFile(path);
+    if (path.contains("/res/") && path.endsWith(".xml")) indexProjects();
     return true;
 }
 

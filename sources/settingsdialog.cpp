@@ -1,4 +1,6 @@
 #include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
 #include <QScrollArea>
 #include "studio.h"
 #include "settingsdialog.h"
@@ -7,7 +9,40 @@ SettingsDialog::SettingsDialog(const int page, QWidget *parent)
     : QDialog(parent)
 {
     auto layout = Studio::dialogLayout(this);
+    auto search = new QLineEdit;
+    search->setPlaceholderText(tr("Search settings…"));
+    search->addAction(Studio::icon("search"),QLineEdit::LeadingPosition);
+    search->setClearButtonEnabled(true);
+    layout->addWidget(search);
     layout->addLayout(buildForm());
+    auto empty = new QLabel(tr("No settings match. Try another term or clear the search."));
+    empty->hide();
+    layout->addWidget(empty);
+    connect(search,&QLineEdit::textChanged,this,[this,empty](const QString &query) {
+        const auto term = query.trimmed();
+        int first = -1;
+        for (int i=0; i<m_OptionsList->count(); ++i) {
+            auto item = m_OptionsList->item(i);
+            auto page = m_WidgetStack->widget(i);
+            bool match = item->text().contains(term,Qt::CaseInsensitive);
+            for (auto label : page->findChildren<QLabel *>())
+                match |= label->text().contains(term,Qt::CaseInsensitive);
+            for (auto button : page->findChildren<QAbstractButton *>())
+                match |= button->text().contains(term,Qt::CaseInsensitive);
+            for (auto combo : page->findChildren<QComboBox *>()) {
+                if (combo->objectName()!="Accent") continue;
+                for (int j=0; j<combo->count(); ++j) match |= combo->itemText(j).contains(term,Qt::CaseInsensitive);
+            }
+            for (auto box : page->findChildren<QLineEdit *>())
+                match |= box->placeholderText().contains(term,Qt::CaseInsensitive);
+            item->setHidden(!match);
+            if (match && first<0) first=i;
+        }
+        empty->setVisible(first<0);
+        m_WidgetStack->setVisible(first>=0);
+        if (first>=0 && (!m_OptionsList->currentItem() || m_OptionsList->currentItem()->isHidden()))
+            m_OptionsList->setCurrentRow(first);
+    });
     layout->addWidget(buildButtonBox());
     setAttribute(Qt::WA_DeleteOnClose);
     resize(800, 500);

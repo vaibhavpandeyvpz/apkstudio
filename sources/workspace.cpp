@@ -32,6 +32,9 @@ void dockHeader(QDockWidget *dock, const QList<QAction *> &actions)
     for (auto action : actions) {
         row->addWidget(Studio::button(action, title));
     }
+    auto detach = new QAction(Studio::icon("open_in_new"), QObject::tr("Float or dock %1").arg(dock->windowTitle()), title);
+    QObject::connect(detach,&QAction::triggered,dock,[dock] { dock->setFloating(!dock->isFloating()); });
+    row->addWidget(Studio::button(detach,title));
     auto hide = new QAction(Studio::icon("horizontal_rule"), QObject::tr("Hide %1").arg(dock->windowTitle()), title);
     QObject::connect(hide, &QAction::triggered, dock, &QWidget::hide);
     row->addWidget(Studio::button(hide, title));
@@ -49,6 +52,10 @@ void spacer(QToolBar *bar)
 void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
+    if (property("zen").toBool()) {
+        const int inset = qMax(0,(width()-980)/2);
+        centralWidget()->setContentsMargins(inset,0,inset,0);
+    }
     if (!m_QuickButton || !m_OpenButton) return;
     // Keep the project selector and Build split button reachable on small screens.
     const int unit = fontMetrics().horizontalAdvance('M');
@@ -60,10 +67,11 @@ void MainWindow::buildToolBars(QMenu *view)
 {
     const auto add = [](QToolBar *bar, QAction *action, bool label = false) {
         QToolButton *button;
-        if (label) {
-            button = Studio::button(action, bar, true);
+        if (bar->objectName()=="MainToolbar") {
+            button = Studio::button(action, bar, label);
             button->setIconSize(bar->iconSize());
-            bar->addWidget(button);
+            auto item = bar->addWidget(button);
+            item->setProperty("commandLabel",action->text());
         } else {
             bar->addAction(action);
             button = qobject_cast<QToolButton *>(bar->widgetForAction(action));
@@ -136,6 +144,7 @@ void MainWindow::buildToolBars(QMenu *view)
     add(rail, m_DockDevices->toggleViewAction());
     spacer(rail);
     add(rail, m_DockProblems->toggleViewAction());
+    add(rail, m_DockLog->toggleViewAction());
     add(rail, m_DockTerminal->toggleViewAction());
     add(rail, m_DockConsole->toggleViewAction());
     add(rail, m_ActionSettings);
@@ -166,6 +175,7 @@ void MainWindow::buildToolBars(QMenu *view)
     dockHeader(m_DockDevices, {m_Devices->refreshAction(), m_Devices->settingsAction()});
     focusPanel(m_DockDevices, m_Devices);
     dockHeader(m_DockTerminal, {});
+    dockHeader(m_DockLog, {});
     dockHeader(m_DockFiles, {m_ActionSaveAll, m_ActionCloseAll});
     auto clear = new QAction(Studio::icon("delete_sweep"), tr("Clear console"), this);
     connect(clear, &QAction::triggered, m_EditConsole, &QTextEdit::clear);
@@ -449,7 +459,11 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
         auto edit = activeEditor();
         bool pending = false;
         if (mode == '>' || (mode.isNull() && !m_TabEditors->count() && !m_ProjectsTree->topLevelItemCount())) {
-            for (const auto &entry : std::as_const(actions)) add(entry);
+            const auto history = QSettings().value("command_frequency").toMap();
+            for (const auto &entry : std::as_const(actions)) {
+                const auto id = entry.target.value<QAction *>()->property("commandId").toString();
+                add(entry,qMin(100, history.value(id).toInt()*5));
+            }
         } else if (mode == ':' && edit) {
             const int row = text.toInt();
             if (row > 0 && row <= edit->blockCount()) {
@@ -477,13 +491,14 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
             const auto include = [&](const QString &path, int rank) {
                 if (path.isEmpty() || seen.contains(path)) return;
                 seen.insert(path);
-                add({path.section('/', -1), path, path, {}}, rank);
+                const bool inspector = path.startsWith("inspect:/");
+                add({path.section('/',-1),inspector ? tr("Package inspector") : path,path,inspector ? Studio::icon("package_2") : QIcon()},rank);
             };
             int rank = 120;
             for (const auto &path : std::as_const(m_RecentTabs)) {
                 if (QFileInfo::exists(path)) include(path, rank--);
             }
-            for (int i = 0; i < m_TabEditors->count(); ++i) include(m_TabEditors->tabToolTip(i), 20);
+            for (int i = 0; i < m_TabEditors->count(); ++i) include(tabId(i), 20);
             if (!text.isEmpty()) {
                 for (const auto &path : std::as_const(m_Index.folders)) {
                     add({path.section('/', -1), path, path, Studio::icon("folder")});

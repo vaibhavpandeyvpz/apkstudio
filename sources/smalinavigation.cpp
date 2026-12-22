@@ -129,6 +129,8 @@ void visitProject(const QString &root, const QHash<QString, QString> &buffers, c
 }
 }
 
+QString Smali::maskLiterals(const QString &line) { return codeOnly(line); }
+
 QString Smali::declarationName(const QString &line, QString owner)
 {
     return declaration(codeOnly(line), owner).name;
