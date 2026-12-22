@@ -35,9 +35,14 @@ jobs:
         run: |
           git check-ref-format "refs/tags/$TAG"
           commit=$(git rev-parse HEAD)
-          if git show-ref --verify --quiet "refs/tags/$TAG" && [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$commit" ]; then
-            echo "Choose the ref that matches the existing tag."
-            exit 1
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            # Allow packaging fixes to be retried without moving a published tag.
+            tagged=$(git rev-parse "refs/tags/$TAG^{commit}")
+            if ! git diff --quiet "$tagged" "$commit" -- . ':(exclude).github/workflows/cd.yml'; then
+              echo "Choose the ref that matches the existing tag."
+              exit 1
+            fi
+            commit=$tagged
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
@@ -50,6 +55,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
           submodules: recursive
 
       - name: Setup Qt
@@ -115,17 +122,20 @@ jobs:
   build-linux:
     name: Build Linux
     needs: prepare
-    runs-on: ubuntu-latest
+    # Qt 6.10.1's TIFF plugin links to libtiff.so.5 on Linux.
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
           submodules: recursive
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-x11-0
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-x11-0 libtiff5 libwebp-dev libxcb-cursor0
 
       - name: Setup Qt
         uses: jurplel/install-qt-action@v4
@@ -214,6 +224,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
           submodules: recursive
 
       - name: Setup Qt
