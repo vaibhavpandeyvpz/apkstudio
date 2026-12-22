@@ -59,6 +59,8 @@
         <file>material/palette.svg</file>
         <file>material/redo.svg</file>
         <file>material/refresh.svg</file>
+        <file>material/restart.svg</file>
+        <file>material/upload.svg</file>
         <file>material/save.svg</file>
         <file>material/save_as.svg</file>
         <file>material/search.svg</file>

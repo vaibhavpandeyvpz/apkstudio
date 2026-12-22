@@ -13,6 +13,7 @@ enum class BuildMode;
 class SourceCodeEdit;
 class QPushButton;
 class Terminal;
+class DeviceManager;
 #include <QListWidget>
 #include <QToolButton>
 #include <QLabel>
@@ -91,6 +92,8 @@ private:
 
     QDockWidget *m_DockProblems;
     QDockWidget *m_DockTerminal;
+    QDockWidget *m_DockDevices;
+    DeviceManager *m_Devices;
     Terminal *m_Terminal;
     QListWidget *m_Outline;
     QTreeWidget *m_Problems;
@@ -197,6 +200,7 @@ private:
     void attachNotifications();
     void signApk(QString path);
     void installApk(const QString &path);
+    void installOnDevice(const QString &path, const QString &device);
     void startTask(const QString &title, const QString &folder, ToolTask::Job job,
                    std::function<QString(ToolTask::Result)> finish);
     QThread *m_Task = nullptr;

@@ -78,6 +78,8 @@ set(SOURCES
     sources/builddialog.cpp
     sources/desktopdatabaseupdateworker.cpp
     sources/devicelistworker.cpp
+    sources/devicemanager.cpp
+    sources/devicefiles.cpp
     sources/deviceselectiondialog.cpp
     sources/findinfilesdialog.cpp
     sources/findreplacedialog.cpp
@@ -128,6 +130,7 @@ set(HEADERS
     sources/builddialog.h
     sources/desktopdatabaseupdateworker.h
     sources/devicelistworker.h
+    sources/devicemanager.h
     sources/deviceselectiondialog.h
     sources/findinfilesdialog.h
     sources/findreplacedialog.h

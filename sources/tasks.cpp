@@ -52,16 +52,26 @@ void MainWindow::setupBuildTools(QToolBar *top)
     m_DeviceTarget->setPopupMode(QToolButton::InstantPopup);
     auto devices = new QMenu(m_DeviceTarget);
     m_DeviceTarget->setMenu(devices);
+    auto manage = new QAction(Studio::icon("android"), tr("Device manager"), m_DeviceTarget);
+    connect(manage, &QAction::triggered, this, [this] {
+        m_DockDevices->show();
+        m_DockDevices->raise();
+        m_DockDevices->widget()->setFocus(Qt::ShortcutFocusReason);
+    });
     auto probe = new QFutureWatcher<DeviceListWorker::Result>(devices);
-    connect(devices, &QMenu::aboutToShow, devices, [devices, probe] {
+    connect(devices, &QMenu::aboutToShow, devices, [devices, probe, manage] {
         devices->clear();
+        devices->addAction(manage);
+        devices->addSeparator();
         devices->addAction(tr("Looking for devices…"))->setEnabled(false);
         probe->setFuture(DeviceListWorker::query(false));
     });
     connect(devices, &QMenu::aboutToHide, probe, &QFutureWatcherBase::cancel);
-    connect(probe, &QFutureWatcherBase::finished, this, [this, probe, devices] {
+    connect(probe, &QFutureWatcherBase::finished, this, [this, probe, devices, manage] {
         if (probe->isCanceled() || !devices->isVisible()) return;
         devices->clear();
+        devices->addAction(manage);
+        devices->addSeparator();
         const auto result = probe->result();
         const auto selected = QSettings().value("last_device").toString();
         if (result.devices.isEmpty()) {
@@ -69,14 +79,14 @@ void MainWindow::setupBuildTools(QToolBar *top)
         }
         for (const auto &device : result.devices) {
             auto label = device.model.isEmpty() ? device.serial : device.model + "   ·   " + device.serial;
-            if (device.status != "device") label += "   (" + device.status + ")";
+            if (!device.online()) label += "   (" + device.stateLabel() + ")";
             auto choose = devices->addAction(label.replace("&", "&&"), this, [this, serial = device.serial] {
                 QSettings().setValue("last_device", serial);
                 updateBuildActions();
             });
             choose->setCheckable(true);
             choose->setChecked(device.serial == selected);
-            choose->setEnabled(device.status == "device");
+            choose->setEnabled(device.online());
         }
         devices->addSeparator();
         if (!selected.isEmpty()) {
@@ -434,9 +444,13 @@ void MainWindow::installApk(const QString &path)
     if (m_Task || !QFileInfo(path).isFile()) return;
     DeviceSelectionDialog dialog(this);
     if (dialog.exec() != QDialog::Accepted) return;
-    const auto device = dialog.selectedDeviceSerial();
-    if (device.isEmpty()) return;
-    startTask(tr("Installing APK…"), {}, [path, device](const ToolTask::Progress &) {
+    installOnDevice(path, dialog.selectedDeviceSerial());
+}
+
+void MainWindow::installOnDevice(const QString &path, const QString &device)
+{
+    if (device.isEmpty() || !QFileInfo(path).isFile()) return;
+    startTask(tr("Installing APK on %1…").arg(device), {}, [path, device](const ToolTask::Progress &) {
         return AdbInstallWorker(path, device).install();
     }, [device](ToolTask::Result result) {
         return result == ToolTask::Cancelled ? tr("Installation cancelled.")

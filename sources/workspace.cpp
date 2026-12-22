@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "devicemanager.h"
 #include "findinfilesdialog.h"
 #include "sourcecodeedit.h"
 #include "studio.h"
@@ -132,6 +133,7 @@ void MainWindow::buildToolBars(QMenu *view)
         if (shown) m_FindInFilesDialog->setSearchRoot(activeProjectFolder());
     });
     add(rail, m_DockOutline->toggleViewAction());
+    add(rail, m_DockDevices->toggleViewAction());
     spacer(rail);
     add(rail, m_DockProblems->toggleViewAction());
     add(rail, m_DockTerminal->toggleViewAction());
@@ -161,6 +163,8 @@ void MainWindow::buildToolBars(QMenu *view)
     dockHeader(m_DockOutline, {});
     focusPanel(m_DockOutline, m_OutlineFilter);
     focusPanel(m_DockProblems, m_Problems);
+    dockHeader(m_DockDevices, {m_Devices->refreshAction(), m_Devices->settingsAction()});
+    focusPanel(m_DockDevices, m_Devices);
     dockHeader(m_DockTerminal, {});
     dockHeader(m_DockFiles, {m_ActionSaveAll, m_ActionCloseAll});
     auto clear = new QAction(Studio::icon("delete_sweep"), tr("Clear console"), this);

@@ -9,6 +9,7 @@
 #include "apkdecompileworker.h"
 #include "apkrecompileworker.h"
 #include "adbinstallworker.h"
+#include "devicelistworker.h"
 #include "processutils.h"
 
 class ProcessTests : public QObject
@@ -42,6 +43,57 @@ private slots:
     {
         QSettings().clear();
         qunsetenv("JAVA_HOME");
+    }
+
+    void streamedDeviceLists()
+    {
+        const QByteArray online = "emulator-5560  device product:phone model:Test_Phone transport_id:12\n"
+                                  "192.0.2.15:5555 unauthorized transport_id:18\n";
+        const QByteArray offline = "emulator-5560 offline transport_id:12\n";
+        auto frame = [](QByteArray bytes) {
+            const auto size = QByteArray::number(bytes.size(), 16).rightJustified(4, '0');
+            return size + bytes.replace("\n", "\r\n");
+        };
+        const auto first = frame(online);
+        QList<DeviceInfo> devices;
+        QByteArray buffer;
+        for (int i = 0; i < first.size() - 1; ++i) {
+            buffer += first.at(i);
+            QVERIFY(!DeviceListWorker::readSnapshot(buffer, devices));
+        }
+        buffer += first.right(1) + frame(offline) + "0000";
+        QVERIFY(DeviceListWorker::readSnapshot(buffer, devices));
+        QCOMPARE(devices.size(), 2);
+        QCOMPARE(devices.first().model, QString("Test Phone"));
+        QCOMPARE(devices.first().transport, QString("12"));
+        QVERIFY(devices.first().online());
+        QCOMPARE(devices.last().serial, QString("192.0.2.15:5555"));
+        QVERIFY(!devices.last().canTransfer());
+        QVERIFY(DeviceListWorker::readSnapshot(buffer, devices));
+        QCOMPARE(devices.size(), 1);
+        QCOMPARE(devices.first().status, QString("offline"));
+        QVERIFY(!devices.first().canReboot());
+        QVERIFY(DeviceListWorker::readSnapshot(buffer, devices));
+        QVERIFY(devices.isEmpty());
+        QVERIFY(buffer.isEmpty());
+    }
+
+    void deviceCapabilities()
+    {
+        for (const auto &state : {"no permissions", "offline", "unauthorized", "authorizing", "sideload", "unknown"}) {
+            const auto device = DeviceListWorker::parseDeviceLine(QString("serial\t%1 transport_id:1").arg(state));
+            QCOMPARE(device.status, QString(state));
+            QVERIFY(!device.online() && !device.canTransfer() && !device.canReboot());
+        }
+        const auto recovery = DeviceListWorker::parseDeviceLine("usb-1 recovery");
+        QVERIFY(!recovery.online() && recovery.canTransfer() && recovery.canReboot());
+        const auto loader = DeviceListWorker::parseDeviceLine("usb-2 bootloader");
+        QVERIFY(!loader.online() && !loader.canTransfer() && loader.canReboot());
+        const auto fastboot = DeviceListWorker::parseDeviceLine("usb-3\tfastboot", true);
+        QVERIFY(fastboot.fastboot && !fastboot.canTransfer() && fastboot.canReboot());
+        QCOMPARE(fastboot.status, QString("bootloader"));
+        QVERIFY(DeviceListWorker::parseDeviceLine("List of devices attached").serial.isEmpty());
+        QVERIFY(DeviceListWorker::parseDeviceLine("* daemon started successfully *").serial.isEmpty());
     }
 
     void outputArrivesBeforeCompletion()

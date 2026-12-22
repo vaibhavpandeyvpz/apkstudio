@@ -107,7 +107,7 @@ void DeviceSelectionDialog::populateDeviceList(const QList<DeviceInfo> &devices)
         item->setText(1, device.model.isEmpty() ? tr("Unknown") : device.model);
         item->setText(2, device.androidSdkVersion.isEmpty() ? tr("Unknown") : device.androidSdkVersion);
         item->setText(3, device.androidVersion.isEmpty() ? tr("Unknown") : device.androidVersion);
-        item->setText(4, translateStatus(device.status));
+        item->setText(4, device.stateLabel());
     }
     
     if (m_DeviceTree->topLevelItemCount() > 0) {
@@ -115,7 +115,7 @@ void DeviceSelectionDialog::populateDeviceList(const QList<DeviceInfo> &devices)
         const auto preferred = QSettings().value("last_device").toString();
         for (int i = 0; i < m_DeviceTree->topLevelItemCount(); ++i) {
             auto item = m_DeviceTree->topLevelItem(i);
-            if (m_Devices.at(i).status != "device") continue;
+            if (!m_Devices.at(i).online()) continue;
             target = item;
             if (item->text(0) == preferred || preferred.isEmpty()) break;
         }
@@ -136,39 +136,10 @@ void DeviceSelectionDialog::updateInstallButtonState()
     // Find the device and check if it's in "device" status
     bool canInstall = false;
     for (const DeviceInfo &device : m_Devices) {
-        if (device.serial == serial && device.status == "device") {
+        if (device.serial == serial && device.online()) {
             canInstall = true;
             break;
         }
     }
     m_InstallButton->setEnabled(canInstall);
-}
-
-QString DeviceSelectionDialog::translateStatus(const QString &status) const
-{
-    if (status == "device") {
-        return tr("Connected");
-    } else if (status == "offline") {
-        return tr("Offline");
-    } else if (status == "unauthorized") {
-        return tr("Unauthorized");
-    } else if (status == "bootloader") {
-        return tr("Bootloader");
-    } else if (status == "recovery") {
-        return tr("Recovery");
-    } else if (status == "sideload") {
-        return tr("Sideload");
-    } else if (status == "authorizing") {
-        return tr("Authorizing");
-    } else if (status == "no permissions") {
-        return tr("No Permissions");
-    } else if (status == "host") {
-        return tr("Host");
-    } else {
-        // Return capitalized version of unknown status
-        if (status.isEmpty()) {
-            return tr("Unknown");
-        }
-        return status.at(0).toUpper() + status.mid(1);
-    }
 }

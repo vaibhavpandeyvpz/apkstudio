@@ -52,6 +52,7 @@
 #include "toolupdates.h"
 #include "versionresolveworker.h"
 #include "mainwindow.h"
+#include "devicemanager.h"
 #include "manifest.h"
 #include "settingsdialog.h"
 #include "signingconfigdialog.h"
@@ -387,6 +388,7 @@ QMenuBar *MainWindow::buildMenuBar()
     addDock(m_DockConsole, "code", Qt::ALT | Qt::Key_4);
     addDock(m_DockOutline, "account_tree", Qt::ALT | Qt::Key_3);
     addDock(m_DockProblems, "warning", Qt::ALT | Qt::Key_5);
+    addDock(m_DockDevices, "android", Qt::ALT | Qt::Key_6);
     addDock(m_DockTerminal, "terminal", Qt::ALT | Qt::Key_F12);
     setupEditorActions(edit, navigate, view);
     view->addAction(tr("Focus mode"), Qt::CTRL | Qt::SHIFT | Qt::Key_F11, this, &MainWindow::toggleFocusMode);
@@ -663,6 +665,7 @@ static bool canBuildProject(const QString &folder)
 void MainWindow::updateBuildActions()
 {
     scheduleProblems();
+    m_Devices->setBusy(m_Task != nullptr);
     const auto folder = activeProjectFolder();
     const bool enabled = !m_Task && canBuildProject(folder);
     if (m_ProjectTarget) {
@@ -1178,6 +1181,7 @@ void MainWindow::showSettings(int page)
 
 void MainWindow::refreshToolVersions()
 {
+    m_Devices->refresh();
     // Keep the UI responsive while the tools start. A newer settings save
     // takes precedence over any checks still in flight.
     const int check = ++m_VersionCheck;

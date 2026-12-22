@@ -1,0 +1,75 @@
+#pragma once
+
+#include "devicelistworker.h"
+#include "tooltask.h"
+#include <QProcess>
+#include <QTimer>
+#include <QWidget>
+
+class QLabel;
+class QPushButton;
+class QTreeWidget;
+
+class DeviceManager : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit DeviceManager(QWidget *parent = nullptr);
+    ~DeviceManager() override;
+    void setBusy(bool busy);
+    void refresh();
+    QAction *refreshAction() const { return m_Refresh; }
+    QAction *settingsAction() const { return m_Settings; }
+
+signals:
+    void targetChanged();
+    void installRequested(const QString &apk, const QString &serial);
+    void taskRequested(const QString &title, const QString &serial, ToolTask::Job job);
+
+private:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+    void stopMonitoring();
+    void scanFastboot();
+    void rebuildList();
+    void updateActions();
+    void loadDetails();
+    DeviceInfo selected() const;
+    bool stillAvailable(const DeviceInfo &device);
+    void openShell();
+    void install();
+    void push();
+    void pull();
+    void reboot(const QString &mode, const QString &label);
+
+    QTreeWidget *m_List;
+    QWidget *m_Empty;
+    QLabel *m_EmptyTitle;
+    QLabel *m_EmptyHint;
+    QLabel *m_Details;
+    QLabel *m_Hint;
+    QPushButton *m_Install;
+    QPushButton *m_Shell;
+    QPushButton *m_Push;
+    QPushButton *m_Pull;
+    QPushButton *m_Reboot;
+    QPushButton *m_Target;
+    QAction *m_Refresh;
+    QAction *m_Settings;
+    QAction *m_Copy;
+    QProcess m_Tracker;
+    QProcess m_Fastboot;
+    QProcess m_Properties;
+    QTimer m_Scan;
+    QTimer m_Retry;
+    QTimer m_Timeout;
+    QByteArray m_Buffer;
+    QList<DeviceInfo> m_Devices;
+    QList<DeviceInfo> m_Bootloaders;
+    QString m_Adb;
+    QString m_FastbootPath;
+    QString m_Error;
+    QString m_Selected;
+    QString m_Version;
+    bool m_Busy = false;
+};

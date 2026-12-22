@@ -26,7 +26,6 @@ private:
     QList<DeviceInfo> m_Devices;
     void populateDeviceList(const QList<DeviceInfo> &devices);
     void updateInstallButtonState();
-    QString translateStatus(const QString &status) const;
 };
 
 #endif // DEVICESELECTIONDIALOG_H

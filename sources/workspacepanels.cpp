@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "devicemanager.h"
 #include "findinfilesdialog.h"
 #include "sourcecodeedit.h"
 #include "studio.h"
@@ -161,6 +162,20 @@ void MainWindow::createPanels()
         panel->hide();
         return panel;
     };
+    m_Devices = new DeviceManager;
+    m_DockDevices = dock(tr("Device manager"), "DevicesDock", Qt::RightDockWidgetArea, m_Devices);
+    connect(m_Devices->settingsAction(), &QAction::triggered, this, [this] { showSettings(1); });
+    connect(m_Devices, &DeviceManager::targetChanged, this, &MainWindow::updateBuildActions);
+    connect(m_Devices, &DeviceManager::installRequested, this, &MainWindow::installOnDevice);
+    connect(m_Devices, &DeviceManager::taskRequested, this,
+            [this](const QString &title, const QString &serial, ToolTask::Job job) {
+        const auto operation = tr("%1 · %2").arg(title, serial);
+        startTask(operation, {}, std::move(job), [operation](ToolTask::Result result) {
+            if (result == ToolTask::Cancelled) return tr("%1 cancelled.").arg(operation);
+            if (result == ToolTask::Failed) return tr("%1 failed. See Console.").arg(operation);
+            return tr("%1 completed.").arg(operation);
+        });
+    });
     m_FindInFilesDialog = new FindInFilesDialog(this);
     m_DockSearch = dock(tr("Find in files"), "SearchDock", Qt::LeftDockWidgetArea, m_FindInFilesDialog);
     connect(m_DockSearch, &QDockWidget::visibilityChanged, this, [this](bool shown) {

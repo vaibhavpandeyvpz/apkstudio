@@ -153,6 +153,20 @@ Diagnostics check declarations, labels, register bounds, argument word counts (i
 
 For the call hierarchy, place the cursor on a method name or inside its body. Expand a caller or callee to follow further calls. Recursive paths stop at the repeated method. The hierarchy resolves inherited calls and marks alternative implementations of virtual and interface calls as **Possible**. The actual receiver is determined at runtime. Reflective calls are outside the scope of this view.
 
+### Device manager
+
+Open **View → Device manager** (Alt+6), the Android icon in the sidebar, or **Device → Device manager** in the toolbar. No open project is required. APK Studio looks for ADB in **Settings → Binaries**, on PATH and in the Android SDK. The pane monitors ADB while visible. If Fastboot is installed beside ADB, it also checks for bootloader devices.
+
+Select a serial to see the model and Android version when available. Right-click to copy the serial. **Use for builds** remembers the selection for deployment. Unavailable actions are disabled until the device is ready.
+
+- **Install APK** lets you choose a local package and install it on the selected device.
+- **Open shell** starts an interactive ADB session in a separate terminal window.
+- **Push files** sends one or more local files to a device folder. Matching file names are replaced.
+- **Pull files** saves selected device files locally. Double-click folders to browse or enter a path and choose **Go**. For multiple files, choose a destination without conflicting names.
+- **Reboot** asks you to confirm the device and mode. Available modes depend on the connection and device support.
+
+Transfers, installs and reboot requests use the background task controls in Console. Cancelling a task cannot undo a completed transfer or a reboot already requested.
+
 ### Building and managing frameworks
 
 Select a project and device in the toolbar. Click **Build** to review build options. Use its dropdown for a clean rebuild, signed build, deployment or build settings. APK Studio prompts you to save modified project files before building.

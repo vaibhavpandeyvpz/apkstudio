@@ -64,7 +64,22 @@ QString ProcessUtils::adbExe()
 #ifdef Q_OS_WIN
     name.append(".exe");
 #endif
-    return findInPath(name);
+    if (const auto path = findInPath(name); !path.isEmpty()) return path;
+    QStringList roots{qEnvironmentVariable("ANDROID_HOME"), qEnvironmentVariable("ANDROID_SDK_ROOT")};
+#ifdef Q_OS_WIN
+    const auto local = qEnvironmentVariable("LOCALAPPDATA");
+    if (!local.isEmpty()) roots << local + "/Android/Sdk";
+#elif defined(Q_OS_MACOS)
+    roots << QDir::homePath() + "/Library/Android/sdk";
+#else
+    roots << QDir::homePath() + "/Android/Sdk";
+#endif
+    for (const auto &root : roots) {
+        if (!QDir::isAbsolutePath(root)) continue;
+        const QFileInfo tool(QDir(root), "platform-tools/" + name);
+        if (tool.isFile() && tool.isExecutable()) return tool.absoluteFilePath();
+    }
+    return {};
 }
 
 QString ProcessUtils::apktoolJar()
