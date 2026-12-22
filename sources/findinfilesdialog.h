@@ -29,6 +29,7 @@ public:
     void showReplacement();
     void setSearchRoot(const QString &rootPath);
     void focusQuery();
+    void findLiteral(const QString &text);
     void cancelSearch();
 private slots:
     void handleSearch();

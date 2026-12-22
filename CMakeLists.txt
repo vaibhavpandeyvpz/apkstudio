@@ -64,6 +64,11 @@ add_subdirectory(QHexView)
 # Application sources
 set(SOURCES
     sources/adbinstallworker.cpp
+    sources/applicationproject.cpp
+    sources/applicationtransaction.cpp
+    sources/applicationrename.cpp
+    sources/applicationicons.cpp
+    sources/applicationdialog.cpp
     sources/apkdecompiledialog.cpp
     sources/apkdecompileworker.cpp
     sources/apkrecompileworker.cpp
@@ -320,6 +325,11 @@ if(BUILD_TESTING)
     add_executable(ProcessTests tests/processtests.cpp)
     target_link_libraries(ProcessTests PRIVATE ApkStudioCore Qt6::Test)
     add_test(NAME ProcessTests COMMAND ProcessTests)
+
+    add_executable(ApplicationTests tests/applicationtests.cpp ${RESOURCES})
+    target_link_libraries(ApplicationTests PRIVATE ApkStudioCore Qt6::Test)
+    add_test(NAME ApplicationTests COMMAND ApplicationTests)
+    set_tests_properties(ApplicationTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 
     add_executable(EditorTests tests/editortests.cpp ${RESOURCES})
     target_link_libraries(EditorTests PRIVATE ApkStudioCore Qt6::Test)

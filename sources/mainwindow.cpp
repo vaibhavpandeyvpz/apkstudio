@@ -35,6 +35,7 @@
 #include <QUrl>
 #include "adbinstallworker.h"
 #include "apkdecompiledialog.h"
+#include "applicationdialog.h"
 #include "apkdecompileworker.h"
 #include "apkrecompileworker.h"
 #include "apksignworker.h"
@@ -388,6 +389,9 @@ QMenuBar *MainWindow::buildMenuBar()
     });
     view->addAction(m_MainToolBar->toggleViewAction());
     auto project = menubar->addMenu(tr("&Project"));
+    m_ActionProperties = project->addAction(Studio::icon("palette"), tr("Application properties…"),
+        Qt::CTRL | Qt::ALT | Qt::Key_P, this, &MainWindow::applicationProperties);
+    project->addSeparator();
     m_ActionBuild = project->addAction(Studio::icon("play_arrow"), tr("Build APK"), Qt::CTRL | Qt::Key_B, this, &MainWindow::handleActionBuild);
     m_ActionBuild->setIconText(tr("Build"));
     m_ActionBuild->setEnabled(false);
@@ -662,6 +666,7 @@ void MainWindow::updateBuildActions()
         m_ActionSign->setEnabled(!m_Task && !selectedApk().isEmpty());
         if (m_DockSearch->isVisible()) m_FindInFilesDialog->setSearchRoot(folder);
     }
+    m_ActionProperties->setEnabled(enabled && QFileInfo(QDir(folder).filePath("AndroidManifest.xml")).isFile());
     m_ActionBuild->setEnabled(enabled);
     m_ActionDeploy->setEnabled(enabled);
     m_ActionLauncher->setEnabled(QFileInfo(QDir(activeProjectFolder()).filePath("AndroidManifest.xml")).isFile()
@@ -1611,6 +1616,7 @@ void MainWindow::handleTreeContextMenu(const QPoint &point)
         menu.addSeparator();
         m_ProjectsTree->setCurrentItem(item);
         updateBuildActions();
+        if (type == Project) menu.addAction(m_ActionProperties);
         menu.addAction(m_ActionBuild);
         menu.addAction(m_ActionDeploy);
         menu.addAction(m_ActionLauncher);
@@ -2169,4 +2175,107 @@ MainWindow::~MainWindow()
         delete m_Split->parentWidget();
         m_Split = nullptr;
     }
+}
+
+void MainWindow::applicationProperties()
+{
+    const auto folder = activeProjectFolder();
+    if (m_Task || !canBuildProject(folder)) return;
+    const auto root = QFileInfo(folder).canonicalFilePath();
+    QStringList available{root};
+    for (int i = 0; i < m_ProjectsTree->topLevelItemCount(); ++i) {
+        const auto path = m_ProjectsTree->topLevelItem(i)->data(0, Qt::UserRole + 2).toString();
+        if (canBuildProject(path) && QFileInfo(QDir(path).filePath("AndroidManifest.xml")).isFile())
+            available << QFileInfo(path).canonicalFilePath();
+    }
+    available.removeDuplicates();
+    QList<int> modified;
+    for (int i = 0; i < m_TabEditors->count(); ++i) {
+        if (!tabModified(m_TabEditors->widget(i))) continue;
+        const auto path = QFileInfo(m_TabEditors->tabToolTip(i)).absoluteFilePath();
+        const auto relative = QDir(root).relativeFilePath(path);
+        if (!QDir::isAbsolutePath(relative) && !relative.startsWith("../")) modified << i;
+    }
+    if (!modified.isEmpty()) {
+        if (QMessageBox::question(this, tr("Application properties"),
+                tr("Save the project's edited files before reading its resources?"),
+                QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Save) != QMessageBox::Save) return;
+        for (int i : modified) if (!saveTab(i)) return;
+    }
+    for (int i = 0; i < m_TabEditors->count(); ++i) {
+        if (!tabModified(m_TabEditors->widget(i))) continue;
+        const auto path = m_TabEditors->tabToolTip(i);
+        available.removeIf([&](const auto &project) {
+            const auto relative = QDir(project).relativeFilePath(path);
+            return !QDir::isAbsolutePath(relative) && !relative.startsWith("../");
+        });
+    }
+    Application::Project data;
+    QString error;
+    const auto result = ToolTask::run(this, tr("Reading application resources…"),
+        [&](const ToolTask::Progress &) { return Application::load(root, data, error); });
+    if (result == ToolTask::Failed) QMessageBox::warning(this, tr("Application properties"), error);
+    if (result != ToolTask::Succeeded) return;
+    ApplicationDialog dialog(data, available, this);
+    // File watchers can fire midway through a package move. Reconcile the
+    // tabs after the transaction has finished and removed tabs are closed.
+    QSignalBlocker delay(m_DiskDelay);
+    const auto accepted = dialog.exec() == QDialog::Accepted;
+    delay.unblock();
+    m_CheckAll = true;
+    if (dialog.applied.isEmpty()) checkDisk();
+    if (!accepted) return;
+    if (!dialog.sourcePath.isEmpty()) {
+        if (dialog.sourcePath.startsWith('@')) {
+            handleActionFindInFiles();
+            m_FindInFilesDialog->findLiteral(dialog.sourcePath);
+        } else {
+            const auto path = QDir(folder).filePath(dialog.sourcePath);
+            openFile(path);
+            if (auto editor = qobject_cast<SourceCodeEdit *>(findTabWidget(path))) editor->gotoLine(dialog.sourceLine);
+        }
+        return;
+    }
+    if (dialog.applied.isEmpty()) return;
+    int changed = 0;
+    bool reindex = false;
+    const auto selected = m_ProjectsTree->currentItem();
+    const auto selectedPath = selected ? selected->data(0, Qt::UserRole + 2).toString() : folder;
+    for (const auto &plan : std::as_const(dialog.applied)) {
+        changed += plan.changes.size();
+        for (int i = m_TabEditors->count() - 1; i >= 0; --i) {
+            const auto relative = QDir(plan.root).relativeFilePath(m_TabEditors->tabToolTip(i));
+            if (plan.changes.value(relative).remove && !tabModified(m_TabEditors->widget(i))) removeTab(i);
+        }
+        for (int i = 0; i < m_ProjectsTree->topLevelItemCount(); ++i) {
+            auto item = m_ProjectsTree->topLevelItem(i);
+            if (QFileInfo(item->data(0, Qt::UserRole + 2).toString()).canonicalFilePath() != plan.root) continue;
+            const auto path = item->data(0, Qt::UserRole + 2).toString();
+            if (plan.changes.contains("AndroidManifest.xml")) {
+                QStringList details{QDir::toNativeSeparators(path)};
+                for (const auto &launcher : Manifest::launchers(manifestText(path)))
+                    details << tr("Launcher: %1").arg(launcher.target);
+                item->setToolTip(0, details.join('\n'));
+            }
+            if (std::none_of(plan.changes.cbegin(), plan.changes.cend(),
+                    [](const auto &change) { return change.remove || !change.existed; })) continue;
+            reindex = true;
+            QStringList expanded;
+            for (QTreeWidgetItemIterator it(item); *it && (*it == item || (*it)->parent()); ++it) {
+                if ((*it)->isExpanded()) expanded << (*it)->data(0, Qt::UserRole + 2).toString();
+            }
+            reloadChildren(item);
+            for (const auto &dir : expanded)
+                if (auto node = treeItem(dir)) node->setExpanded(true);
+        }
+    }
+    auto node = treeItem(selectedPath);
+    m_ProjectsTree->setCurrentItem(node ? node : treeItem(folder));
+    checkDisk();
+    if (reindex) indexProjects();
+    invalidateOverview();
+    updateBuildActions();
+    notifyUser(changed == 1 ? tr("Application properties updated · 1 file")
+                            : tr("Application properties updated · %1 files").arg(changed));
+    if (dialog.build) handleActionBuild();
 }

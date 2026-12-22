@@ -347,6 +347,16 @@ FindInFilesDialog::FindInFilesDialog(MainWindow *parent) : QWidget(parent), m_Ma
 
 FindInFilesDialog::~FindInFilesDialog() { m_Job.cancel(); }
 
+void FindInFilesDialog::findLiteral(const QString &text)
+{
+    m_ReplaceMode->setChecked(false);
+    m_CheckWhole->setChecked(false);
+    m_CheckRegexp->setChecked(false);
+    m_EditSearch->setText(text);
+    focusQuery();
+    handleSearch();
+}
+
 void FindInFilesDialog::focusQuery()
 {
     m_EditSearch->setFocus();

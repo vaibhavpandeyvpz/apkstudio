@@ -80,6 +80,7 @@ QStatusBar { background: @chrome; border-top: 1px solid @edge; }
 QStatusBar::item { border: none; }
 QStatusBar QToolButton { padding: 3px 7px; }
 QStatusBar QLabel { color: @muted; padding: 0 6px; }
+QWidget#ApplicationCard { background: @panel; border: 1px solid @edge; border-radius: 6px; }
 QListWidget#SettingsNav { background: @panel; border: 1px solid @edge; }
 QListWidget#SettingsNav::item { padding: 9px 8px; }
 QListWidget#SettingsNav:focus { border-color: @accent; }

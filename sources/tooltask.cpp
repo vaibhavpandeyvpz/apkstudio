@@ -30,7 +30,7 @@ public:
     void reject() override
     {
         // Keep the dialog modal until the child process has actually stopped.
-        if (thread && thread->isRunning()) {
+        if (!cancel->isHidden() && thread && thread->isRunning()) {
             thread->requestInterruption();
             cancel->setEnabled(false);
             label->setText(tr("Cancelling..."));
@@ -44,9 +44,13 @@ public:
 };
 }
 
-ToolTask::Result ToolTask::run(QWidget *parent, const QString &title, const Job &job)
+ToolTask::Result ToolTask::run(QWidget *parent, const QString &title, const Job &job, bool cancellable)
 {
     TaskDialog dialog(parent, title);
+    if (!cancellable) {
+        dialog.cancel->hide();
+        dialog.setWindowFlag(Qt::WindowCloseButtonHint, false);
+    }
     Result result = Failed;
     const Progress report = [&dialog](int value, const QString &message) {
         QMetaObject::invokeMethod(&dialog, [&dialog, value, message] {

@@ -59,6 +59,8 @@ private:
     QSet<QString> m_Pinned;
     QList<QTextCursor> m_Forward;
     QAction *m_ActionForward;
+    QAction *m_ActionProperties = nullptr;
+    void applicationProperties();
     QWidget *m_InlineArea;
     QByteArray m_FocusState;
     bool m_Navigating = false;

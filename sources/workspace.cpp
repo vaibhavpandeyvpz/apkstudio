@@ -78,6 +78,7 @@ void MainWindow::buildToolBars(QMenu *view)
     add(top, m_ActionRedo);
     add(top, m_ActionBack);
     add(top, m_ActionForward);
+    add(top, m_ActionProperties);
     spacer(top);
     m_ActionQuickOpen->setIconText(tr("Files and commands    %1").arg(shortcut(m_ActionQuickOpen)));
     add(top, m_ActionQuickOpen, true)->setObjectName("QuickAccess");
