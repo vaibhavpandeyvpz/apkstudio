@@ -2,6 +2,9 @@
 #include <QMenu>
 #include <QElapsedTimer>
 #include <QProgressDialog>
+#include <QProgressBar>
+#include <QScrollArea>
+#include <QStatusBar>
 #include "manifest.h"
 #include "tooltask.h"
 #include <QTextBlock>
@@ -619,24 +622,24 @@ private slots:
         const auto defaults = dialog.options();
         QVERIFY(defaults.smali && defaults.resources);
         QVERIFY(!defaults.java && !defaults.snapshot);
-        auto boxes = dialog.findChildren<QCheckBox *>(QString(), Qt::FindDirectChildrenOnly);
-        auto fields = dialog.findChildren<QLineEdit *>(QString(), Qt::FindDirectChildrenOnly);
-        auto java = boxes.at(2);
-        auto jadx = fields.last();
+        auto java = dialog.findChild<QCheckBox *>("JavaSources");
+        auto jadx = dialog.findChild<QLineEdit *>("JadxArguments");
+        auto snapshot = dialog.findChild<QCheckBox *>("Snapshot");
+        QVERIFY(java && jadx && snapshot);
         QVERIFY(!jadx->isEnabled());
         java->setChecked(true);
         QVERIFY(jadx->isEnabled());
-        boxes.at(3)->setChecked(true);
-        boxes.at(4)->setChecked(true);
+        dialog.findChild<QCheckBox *>("Deobfuscate")->setChecked(true);
+        dialog.findChild<QCheckBox *>("ShowBadCode")->setChecked(true);
         jadx->setText("--deobf --class \"a b\"");
         QCOMPARE(dialog.options().jadxArguments, QStringList({"--deobf", "--class", "a b", "--show-bad-code"}));
         java->setChecked(false);
         QVERIFY(dialog.options().jadxArguments.isEmpty());
-        boxes.last()->setChecked(true);
+        snapshot->setChecked(true);
         QVERIFY(dialog.options().snapshot);
-        fields.at(1)->setText(temp.path());
+        dialog.findChild<QLineEdit *>("OutputFolder")->setText(temp.path());
         QVERIFY(!dialog.options().snapshot);
-        QVERIFY(!boxes.last()->isEnabled());
+        QVERIFY(!snapshot->isEnabled());
     }
 
     void smaliDescriptors()
@@ -887,6 +890,7 @@ private slots:
         auto tree = problems->findChild<QTreeWidget *>();
         QTRY_COMPARE(tree->headerItem()->text(0), "Problems (0)");
         auto editor = qobject_cast<SourceCodeEdit *>(window.findTabWidget(xml));
+        QCOMPARE(window.findTabWidget(QDir::toNativeSeparators(xml)), editor);
         editor->setPlainText("<bad>");
         QTRY_COMPARE(tree->headerItem()->text(0), "Problems (1)");
         QCOMPARE(tree->topLevelItem(0)->text(1), "test.xml");
@@ -1129,6 +1133,60 @@ private slots:
         QFile file(path);
         QVERIFY(file.open(QFile::ReadOnly));
         QCOMPARE(file.readAll(), QByteArray::fromHex("001042"));
+    }
+
+    void taskStatusSurvivesHiddenConsole()
+    {
+        QTemporaryDir project;
+        QVERIFY(project.isValid());
+        writeFile(project.filePath("apktool.yml"), "version: 3");
+        MainWindow window({});
+        window.resize(800, 590);
+        window.show();
+        QVERIFY(QMetaObject::invokeMethod(&window, "openProject", Q_ARG(QString, project.path())));
+        auto build = window.findChild<QToolButton *>("BuildButton");
+        auto console = window.findChild<QDockWidget *>("ConsoleDock");
+        auto link = window.statusBar()->findChild<QToolButton *>("TaskLink");
+        auto stop = window.statusBar()->findChild<QToolButton *>("TaskCancel");
+        QVERIFY(console && link && stop && build);
+        QTRY_VERIFY(build->isVisible());
+        QVERIFY(!link->isVisible());
+        QTimer::singleShot(0, &window, [] {
+            auto dialog = qobject_cast<BuildDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            dialog->accept();
+        });
+        build->click();
+        // Check before the event loop processes even a very short worker's finish.
+        QVERIFY(link->isVisible());
+        QVERIFY(stop->isEnabled());
+        QVERIFY(!build->isEnabled());
+        console->hide();
+        window.statusBar()->showMessage("Editor message");
+        QVERIFY(link->isVisible() && stop->isVisible());
+        link->click();
+        QVERIFY(console->isVisible());
+        QVERIFY(console->findChild<QProgressBar *>()->isVisible());
+        stop->click();
+        QVERIFY(!stop->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(!link->isVisible(), 10000);
+        QVERIFY(build->isEnabled());
+        QVERIFY(!console->findChild<QProgressBar *>()->isVisible());
+    }
+
+    void shortImportDialogKeepsActionsVisible()
+    {
+        ApkDecompileDialog dialog(temp.filePath("app.apk"), nullptr, 3);
+        dialog.show();
+        dialog.findChild<QToolButton *>()->click();
+        dialog.findChild<QCheckBox *>("JavaSources")->setChecked(true);
+        dialog.resize(620, 400);
+        auto area = dialog.findChild<QScrollArea *>();
+        auto buttons = dialog.findChild<QDialogButtonBox *>();
+        QVERIFY(area && buttons);
+        QTRY_VERIFY(area->verticalScrollBar()->maximum() > 0);
+        QVERIFY(dialog.rect().contains(buttons->geometry()));
+        QVERIFY(area->geometry().bottom() < buttons->geometry().top());
     }
 
     void buildCancellationDoesNotStartWorker()

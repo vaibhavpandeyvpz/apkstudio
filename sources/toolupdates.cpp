@@ -1,3 +1,4 @@
+#include "studio.h"
 #include "toolupdates.h"
 #include "tooldownloaddialog.h"
 #include <QCheckBox>
@@ -206,9 +207,7 @@ void ToolUpdates::report()
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(tr("Tool updates"));
     dialog->setMinimumWidth(460);
-    auto layout = new QVBoxLayout(dialog);
-    layout->setContentsMargins(18, 18, 18, 18);
-    layout->setSpacing(12);
+    auto layout = Studio::dialogLayout(dialog);
     auto message = new QLabel(dialog);
     message->setWordWrap(true);
     message->setText(m_Updates.isEmpty()

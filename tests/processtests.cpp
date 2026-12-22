@@ -44,6 +44,33 @@ private slots:
         qunsetenv("JAVA_HOME");
     }
 
+    void outputArrivesBeforeCompletion()
+    {
+#ifdef Q_OS_WIN
+        const auto script = temp.filePath("progress.cmd");
+        writeExecutable(script, "@echo off\r\necho first\r\necho.\r\n<nul set /p =last\r\nexit /b 0\r\n");
+#else
+        const auto script = temp.filePath("progress.sh");
+        writeExecutable(script, "#!/bin/sh\nprintf 'first\\r\\n\\nlast'\n");
+#endif
+        QStringList lines;
+        bool finished = false;
+        QObject receiver;
+        connect(ProcessOutput::instance(), &ProcessOutput::commandOutput, &receiver,
+                [&](QThread *worker, const QStringList &batch) {
+            QCOMPARE(worker, QThread::currentThread());
+            QVERIFY(!finished);
+            lines += batch;
+        });
+        connect(ProcessOutput::instance(), &ProcessOutput::commandFinished, &receiver,
+                [&](const ProcessResult &) { finished = true; });
+        const auto result = ProcessUtils::runCommand(script);
+        QVERIFY(finished);
+        QCOMPARE(result.code, 0);
+        QCOMPARE(lines, QStringList({"first", "last"}));
+        QCOMPARE(result.output, lines);
+    }
+
     void javaSelection()
     {
 #ifdef Q_OS_WIN

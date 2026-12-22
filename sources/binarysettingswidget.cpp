@@ -18,8 +18,8 @@ BinarySettingsWidget::BinarySettingsWidget(QWidget *parent)
 
 QLayout *BinarySettingsWidget::buildForm()
 {
-    auto layout = new QFormLayout();
-    layout->setSpacing(10);
+    auto layout = Studio::form();
+    layout->addRow(Studio::heading(tr("Tool paths")));
     const auto tool = [this, layout](const QString &name, QLineEdit *&field, auto browse, const QString &link) {
         auto row = new QHBoxLayout;
         row->setSpacing(2);
@@ -34,14 +34,16 @@ QLayout *BinarySettingsWidget::buildForm()
         row->addWidget(Studio::button(download, this));
         layout->addRow(name, row);
         auto warning = new QLabel(tr("File not found. Choose a file or clear the path."), this);
-        warning->setStyleSheet("color:" + Studio::error().name());
+        warning->setProperty("error", true);
+        warning->setWordWrap(true);
         warning->hide();
         layout->addRow(QString(), warning);
         connect(field, &QLineEdit::textChanged, this, [field, warning](const QString &value) {
             const bool invalid = !value.trimmed().isEmpty() && !QFileInfo(value).isFile()
                 && (value.contains('/') || value.contains('\\') || ProcessUtils::findInPath(value).isEmpty());
+            field->setToolTip(value.toHtmlEscaped());
             warning->setVisible(invalid);
-            field->setAccessibleDescription(invalid ? warning->text() : QString());
+            Studio::fieldError(field, invalid ? warning->text() : QString());
         });
     };
     tool(tr("Java"), m_EditJavaExe, &BinarySettingsWidget::handleBrowseJava,

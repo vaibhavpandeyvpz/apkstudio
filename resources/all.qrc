@@ -18,6 +18,12 @@
         <file>material/bug_report.svg</file>
         <file>material/build.svg</file>
         <file>material/play_arrow.svg</file>
+        <file>material/up-dark.svg</file>
+        <file>material/down-dark.svg</file>
+        <file>material/up-light.svg</file>
+        <file>material/down-light.svg</file>
+        <file>material/stop.svg</file>
+        <file>material/check.svg</file>
         <file>material/close.svg</file>
         <file>material/code.svg</file>
         <file>material/content_copy.svg</file>

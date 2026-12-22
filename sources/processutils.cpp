@@ -198,9 +198,24 @@ ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &ar
             CloseHandle(child);
         }
 #endif
+        // Publish complete lines while the process runs. A split multibyte
+        // character stays in the byte buffer until its line is complete.
+        QByteArray pending;
+        const auto drain = [&](bool finished) {
+            pending += process.readAllStandardOutput();
+            const auto end = finished ? pending.size() : qMax(pending.lastIndexOf('\n'), pending.lastIndexOf('\r')) + 1;
+            if (!end) return;
+            static const QRegularExpression separator(REGEXP_CRLF);
+            const auto lines = QString::fromLocal8Bit(pending.constData(), end).split(separator, Qt::SkipEmptyParts);
+            pending.remove(0, end);
+            if (lines.isEmpty()) return;
+            result.output.append(lines);
+            emit ProcessOutput::instance()->commandOutput(QThread::currentThread(), lines);
+        };
         QDeadlineTimer deadline(timeout * 1000);
         while (process.state() != QProcess::NotRunning && !interrupted() && !deadline.hasExpired()) {
             process.waitForFinished(75);
+            drain(false);
         }
         if (process.state() != QProcess::NotRunning) {
 #ifdef Q_OS_WIN
@@ -223,8 +238,7 @@ ProcessResult ProcessUtils::runCommand(const QString &exe, const QStringList &ar
             CloseHandle(job);
         }
 #endif
-        const QString output = QString::fromLocal8Bit(process.readAllStandardOutput());
-        result.output = output.split(QRegularExpression(REGEXP_CRLF), Qt::SkipEmptyParts);
+        drain(true);
     } else {
         result.code = -1;
         result.error << process.errorString();

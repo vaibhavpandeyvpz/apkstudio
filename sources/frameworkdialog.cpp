@@ -1,3 +1,4 @@
+#include "studio.h"
 #include "frameworkdialog.h"
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -15,7 +16,7 @@ FrameworkDialog::FrameworkDialog(int major, QWidget *parent)
 {
     setWindowTitle(tr("Framework cache"));
     resize(540, 360);
-    auto layout = new QVBoxLayout(this);
+    auto layout = Studio::dialogLayout(this);
     layout->addWidget(new QLabel(tr("Default Apktool cache shared by all projects"), this));
     auto row = new QHBoxLayout;
     m_Scope = new QComboBox(this);
@@ -24,16 +25,20 @@ FrameworkDialog::FrameworkDialog(int major, QWidget *parent)
     } else {
         m_Scope->addItem(tr("All frameworks"));
     }
-    row->addWidget(m_Scope);
+    m_Scope->setAccessibleName(tr("Framework scope"));
+    row->addWidget(m_Scope, 1);
     row->addWidget(m_Tag = new QLineEdit(this), 1);
+    m_Tag->setAccessibleName(tr("Framework tag"));
     m_Tag->setPlaceholderText(tr("Framework tag"));
     row->addWidget(m_List = new QPushButton(tr("Refresh"), this));
     layout->addLayout(row);
     layout->addWidget(m_Output = new QPlainTextEdit(this), 1);
+    m_Output->setAccessibleName(tr("Cached frameworks"));
     m_Output->setReadOnly(true);
     layout->addWidget(m_Status = new QLabel(this));
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     m_Clear = buttons->addButton(tr("Clear cache..."), QDialogButtonBox::DestructiveRole);
+    m_Clear->setProperty("destructive", true);
     m_Clear->setEnabled(false);
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);

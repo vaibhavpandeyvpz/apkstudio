@@ -82,8 +82,9 @@ void MainWindow::setupPolish()
     auto rail = findChild<QToolBar *>("ToolWindows");
     m_ProblemBadge = badge(rail, m_DockProblems->toggleViewAction());
     m_TaskBadge = badge(rail, m_DockConsole->toggleViewAction());
-    m_TaskBadge->setText("…");
-    m_TaskBadge->adjustSize();
+    m_TaskBadge->setObjectName("ActivityDot");
+    m_TaskBadge->setFixedSize(9, 9);
+    m_TaskBadge->move(2, 2);
     for (auto panel : findChildren<QDockWidget *>()) {
         connect(panel, &QDockWidget::visibilityChanged, panel, [panel](bool visible) {
             if (visible) fadeIn(panel->titleBarWidget());

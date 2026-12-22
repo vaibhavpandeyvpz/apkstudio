@@ -1,3 +1,4 @@
+#include <QLabel>
 #include <QFontComboBox>
 #include "studio.h"
 #include <QFormLayout>
@@ -13,9 +14,10 @@ AppearanceSettingsWidget::AppearanceSettingsWidget(QWidget *parent)
 
 QLayout *AppearanceSettingsWidget::buildForm()
 {
-    auto layout = new QFormLayout();
-    layout->setSpacing(14);
+    auto layout = Studio::form();
+    layout->addRow(Studio::heading(tr("Interface")));
     auto themes = new QHBoxLayout();
+    themes->setSpacing(16);
     QRadioButton *light = new QRadioButton(tr("Light"), this);
     themes->addWidget(light);
     themes->addWidget(m_RadioThemeDark = new QRadioButton(tr("Dark"), this));
@@ -26,6 +28,7 @@ QLayout *AppearanceSettingsWidget::buildForm()
     layout->addRow(tr("Interface density"), m_Density = new QComboBox(this));
     m_Density->addItems({tr("Comfortable"), tr("Compact")});
     layout->addRow(QString(), m_ReduceMotion = new QCheckBox(tr("Reduce motion"), this));
+    layout->addRow(Studio::heading(tr("Code editor")));
     layout->addRow(tr("Editor font"), m_ComboEditorFont = new QFontComboBox(this));
     layout->addRow(tr("Font size"), m_SpinEditorFontSize = new QSpinBox(this));
     m_SpinEditorFontSize->setMinimum(8);

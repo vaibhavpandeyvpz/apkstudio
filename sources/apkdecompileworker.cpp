@@ -62,7 +62,7 @@ bool ApkDecompileWorker::decompile()
         return false;
     }
     const bool newFolder = !QFileInfo::exists(m_Folder) && !QFileInfo(m_Folder).isSymLink();
-    emit decompileProgress(25, tr("Running apktool..."));
+    emit decompileProgress(25, tr("Decoding APK…"));
     QStringList args{QString("-Xmx%1m").arg(ProcessUtils::javaHeapSize()), "-jar", apktool, "d"};
     if (!m_Options.smali) {
         args << "-s";

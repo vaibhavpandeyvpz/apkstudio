@@ -4,6 +4,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QFormLayout>
+#include <QLabel>
+#include <QVBoxLayout>
 #include <QIconEngine>
 #include <QPainter>
 #include <QPixmapCache>
@@ -171,6 +174,37 @@ public:
     void drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter,
                        const QWidget *widget) const override
     {
+        if (element == PE_IndicatorCheckBox || element == PE_IndicatorRadioButton ||
+            element == PE_IndicatorItemViewItemCheck) {
+            const bool radio = element == PE_IndicatorRadioButton;
+            const bool on = option->state & (State_On | State_NoChange);
+            const bool enabled = option->state & State_Enabled;
+            const auto &pal = option->palette;
+            const auto accent = enabled ? pal.link().color() : pal.color(QPalette::Disabled, QPalette::Text);
+            const auto outline = enabled && (option->state & (State_MouseOver | State_HasFocus))
+                ? accent : pal.placeholderText().color();
+            const auto r = QRectF(option->rect).adjusted(.75, .75, -.75, -.75);
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->setPen(QPen(on ? accent : outline, 1.25));
+            painter->setBrush(on ? QBrush(accent) : pal.base());
+            painter->drawRoundedRect(r, radio ? r.width() / 2 : 3, radio ? r.height() / 2 : 3);
+            if (on) {
+                const auto ink = pal.base().color();
+                painter->setPen(QPen(ink, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                const auto c = r.center();
+                if (radio) {
+                    painter->setBrush(ink);
+                    painter->drawEllipse(c, 2.1, 2.1);
+                } else if (option->state & State_NoChange) {
+                    painter->drawLine(c - QPointF(3, 0), c + QPointF(3, 0));
+                } else {
+                    painter->drawPolyline(QPolygonF{c + QPointF(-3.6, 0), c + QPointF(-1, 2.6), c + QPointF(3.8, -2.6)});
+                }
+            }
+            painter->restore();
+            return;
+        }
         if (element == PE_IndicatorTabClose) {
             if (option->state & State_MouseOver) {
                 painter->fillRect(option->rect, option->palette.alternateBase());
@@ -181,6 +215,45 @@ public:
         QProxyStyle::drawPrimitive(element, option, painter, widget);
     }
 };
+}
+
+QFormLayout *Studio::form(QWidget *parent)
+{
+    auto layout = new QFormLayout(parent);
+    layout->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    layout->setFormAlignment(Qt::AlignTop);
+    layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    layout->setHorizontalSpacing(16);
+    layout->setVerticalSpacing(QSettings().value("compact", false).toBool() ? 7 : 10);
+    return layout;
+}
+
+QVBoxLayout *Studio::dialogLayout(QWidget *parent)
+{
+    auto layout = new QVBoxLayout(parent);
+    const bool compact = QSettings().value("compact", false).toBool();
+    const int inset = compact ? 12 : 18;
+    layout->setContentsMargins(inset, inset, inset, inset);
+    layout->setSpacing(compact ? 8 : 12);
+    return layout;
+}
+
+QLabel *Studio::heading(const QString &text)
+{
+    auto label = new QLabel(text);
+    label->setTextFormat(Qt::PlainText);
+    label->setProperty("heading", true);
+    return label;
+}
+
+void Studio::fieldError(QWidget *field, const QString &message)
+{
+    field->setAccessibleDescription(message);
+    if (field->property("invalid").toBool() == !message.isEmpty()) return;
+    field->setProperty("invalid", !message.isEmpty());
+    field->style()->unpolish(field);
+    field->style()->polish(field);
+    field->update();
 }
 
 QIcon Studio::icon(const QString &name)
@@ -275,6 +348,8 @@ void Studio::applyTheme(bool dark)
         {"@muted", dark ? "#abb4ae" : "#59645e"}, {"@disabled", dark ? "#777f7a" : "#939c96"},
         {"@edge", dark ? "#393e3b" : "#dce2de"}, {"@border", dark ? "#4d5550" : "#c3cdc7"},
         {"@hover", dark ? "#383c3a" : "#e8eeeb"}, {"@selection", dark ? "#284939" : "#d4f4e2"},
+        {"@error", dark ? "#ff9297" : "#b62b37"},
+        {"@scheme", dark ? "dark" : "light"},
         {"@accent", dark ? green : "#006b39"}, {"@primary", dark ? green : "#00743d"},
         {"@onPrimary", dark ? "#092b19" : "#ffffff"}, {"@actionHover", dark ? "#62e69d" : "#005e32"}
     };
@@ -307,7 +382,11 @@ QToolBar { padding: 2px 4px; spacing: 1px; }
 QToolBar#ToolWindows { padding: 3px; spacing: 3px; }
 QToolBar#ToolWindows QToolButton { padding: 4px; }
 QTreeView::item, QListView::item { padding: 2px; }
-QLineEdit, QComboBox { padding: 3px 6px; }
+QLineEdit, QComboBox, QSpinBox { padding: 3px 7px; }
+QComboBox, QSpinBox { padding-right: 26px; }
+QListWidget#SettingsNav::item { padding: 6px 8px; }
+QCheckBox, QRadioButton { padding: 2px 0; }
+QWidget#TaskBar QPushButton { padding: 3px 9px; }
 QPushButton { padding: 3px 9px; }
 QTabWidget#Editors QTabBar::tab { padding: 4px 8px; }
 QHeaderView::section { padding: 4px; }

@@ -45,6 +45,16 @@ void spacer(QToolBar *bar)
 }
 }
 
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    if (!m_QuickButton || !m_OpenButton) return;
+    // Keep the project selector and Build split button reachable on small screens.
+    const int unit = fontMetrics().horizontalAdvance('M');
+    m_QuickButton->setToolButtonStyle(width() < 620 + 40 * unit ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+    m_OpenButton->setToolButtonStyle(width() < 600 + 26 * unit ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+}
+
 void MainWindow::buildToolBars(QMenu *view)
 {
     const auto add = [](QToolBar *bar, QAction *action, bool label = false) {
@@ -70,7 +80,7 @@ void MainWindow::buildToolBars(QMenu *view)
     top->setIconSize(QSize(18, 18));
     addToolBar(Qt::TopToolBarArea, top);
     m_ActionApk->setIconText(tr("Open APK"));
-    add(top, m_ActionApk, true);
+    m_OpenButton = add(top, m_ActionApk, true);
     add(top, m_ActionFolder);
     add(top, m_ActionSave);
     top->addSeparator();
@@ -81,7 +91,8 @@ void MainWindow::buildToolBars(QMenu *view)
     add(top, m_ActionProperties);
     spacer(top);
     m_ActionQuickOpen->setIconText(tr("Files and commands    %1").arg(shortcut(m_ActionQuickOpen)));
-    add(top, m_ActionQuickOpen, true)->setObjectName("QuickAccess");
+    m_QuickButton = add(top, m_ActionQuickOpen, true);
+    m_QuickButton->setObjectName("QuickAccess");
     spacer(top);
     m_ActionBuild->setToolTip(tr("Build the selected project (%1)").arg(shortcut(m_ActionBuild)));
     m_ActionSign->setIconText(tr("Sign"));
@@ -362,7 +373,7 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Files and commands"));
     dialog.resize(640, 420);
-    auto layout = new QVBoxLayout(&dialog);
+    auto layout = Studio::dialogLayout(&dialog);
     auto query = new QLineEdit(&dialog);
     query->setAccessibleName(tr("Search files and commands"));
     query->setPlaceholderText(tr("Search files    @ symbols    # project symbols    : line    > commands"));
@@ -487,7 +498,10 @@ void MainWindow::quickOpen(bool commands, const QString &initial)
         for (int i = 0; i < count; ++i) {
             const auto &entry = hits.at(i).entry;
             auto item = new QTreeWidgetItem(results, {entry.name, entry.detail});
-            item->setIcon(0, entry.icon.isNull() && entry.target.typeId() == QMetaType::QString ? Studio::fileIcon(QFileInfo(entry.detail)) : entry.icon);
+            auto icon = entry.icon;
+            if (icon.isNull() && entry.target.typeId() == QMetaType::QString) icon = Studio::fileIcon(QFileInfo(entry.detail));
+            if (icon.isNull() && mode == '>') icon = Studio::icon("keyboard_command_key");
+            item->setIcon(0, icon);
             item->setForeground(1, Studio::muted());
             item->setToolTip(1, entry.detail);
             item->setData(0, Qt::UserRole, entry.target);

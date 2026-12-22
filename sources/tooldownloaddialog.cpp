@@ -1,3 +1,4 @@
+#include "studio.h"
 #include <QApplication>
 #include <QCloseEvent>
 #include <QHBoxLayout>
@@ -16,12 +17,11 @@ ToolDownloadDialog::ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType>
     setMinimumWidth(500);
     setMinimumHeight(200);
     
-    auto layout = new QVBoxLayout(this);
-    layout->setSpacing(10);
-    layout->setContentsMargins(15, 15, 15, 15);
+    auto layout = Studio::dialogLayout(this);
     
     m_ToolLabel = new QLabel("", this);
     m_ToolLabel->setWordWrap(true);
+    m_ToolLabel->setTextFormat(Qt::PlainText);
     QFont toolFont = m_ToolLabel->font();
     toolFont.setBold(true);
     toolFont.setPointSize(toolFont.pointSize() + 1);
@@ -30,16 +30,19 @@ ToolDownloadDialog::ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType>
     
     m_StatusLabel = new QLabel("", this);
     m_StatusLabel->setWordWrap(true);
+    m_StatusLabel->setTextFormat(Qt::PlainText);
     layout->addWidget(m_StatusLabel);
     
     m_ProgressBar = new QProgressBar(this);
+    m_ProgressBar->setAccessibleName(tr("Overall download progress"));
     m_ProgressBar->setRange(0, 100);
     m_ProgressBar->setValue(0);
-    m_ProgressBar->setTextVisible(true);
+    m_ProgressBar->setTextVisible(false);
     layout->addWidget(m_ProgressBar);
     
     m_DetailLabel = new QLabel("", this);
     m_DetailLabel->setWordWrap(true);
+    m_DetailLabel->setTextFormat(Qt::PlainText);
     m_DetailLabel->setProperty("secondary", true);
     layout->addWidget(m_DetailLabel);
     
@@ -63,6 +66,10 @@ ToolDownloadDialog::ToolDownloadDialog(const QList<ToolDownloadWorker::ToolType>
     layout->addLayout(buttonLayout);
     
     if (m_Tools.isEmpty()) {
+        setMinimumHeight(0);
+        m_ProgressBar->hide();
+        m_ToolLabel->hide();
+        m_DetailLabel->hide();
         m_StatusLabel->setText(tr("No tools to download."));
         m_CancelButton->setText(tr("Close"));
         return;

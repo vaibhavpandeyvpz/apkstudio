@@ -1,4 +1,5 @@
 /* Colors are resolved once per theme in Studio::applyTheme. */
+QLabel#ActivityDot { background: @accent; border-radius: 4px; border: 1px solid @panel; }
 QLabel#Badge { background: @accent; color: @base; padding: 0 3px; min-width: 8px; font-size: 10px; font-weight: 600; border-radius: 5px; }
 QToolButton#StickyMethod { background: @panel; border: none; border-bottom: 1px solid @edge; border-radius: 0; color: @muted; padding: 3px 10px; }
 QToolButton#StickyMethod:hover, QToolButton#StickyMethod:focus { color: @accent; border-bottom-color: @accent; }
@@ -35,18 +36,48 @@ QToolButton#BuildButton:hover { background: @actionHover; }
 QToolButton#BuildButton:disabled { background: @hover; color: @disabled; }
 QToolButton#BuildButton::menu-button { width: 28px; border: none; }
 QToolButton#BuildButton::menu-arrow { image: none; }
-QProgressBar { background: @hover; color: @text; text-align: center; border-radius: 3px; }
-QProgressBar::chunk { background: @selection; border-radius: 3px; }
+QProgressBar { background: @edge; border: none; border-radius: 2px; max-height: 5px; }
+QProgressBar::chunk { background: @primary; border-radius: 2px; }
+QWidget#TaskBar { background: @chrome; border-top: 1px solid @edge; }
+QWidget#TaskBar QPushButton { padding: 4px 10px; }
+QStatusBar QWidget#TaskStatus { background: @selection; border-radius: 4px; }
+QStatusBar QToolButton#TaskLink { color: @accent; font-weight: 600; padding: 3px 8px; }
+QStatusBar QToolButton#TaskCancel { padding: 3px 5px; }
+QStatusBar QToolButton#TaskLink:hover { border-color: @accent; }
+QStatusBar QToolButton#TaskCancel:hover { border-color: @error; }
+QLabel[error="true"] { color: @error; }
+QLineEdit[invalid="true"], QLineEdit[invalid="true"]:focus { border-color: @error; }
+QPushButton[destructive="true"]:enabled { color: @error; }
+QPushButton[destructive="true"]:enabled:hover { border-color: @error; }
+QDialogButtonBox QPushButton { min-width: 56px; }
+QDialog QPlainTextEdit, QDialog QTextEdit { border: 1px solid @border; border-radius: 5px; padding: 5px; background: @base; }
+QDialog QPlainTextEdit:focus, QDialog QTextEdit:focus { border-color: @accent; }
+QSlider::groove:horizontal { background: @border; height: 4px; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: @primary; border-radius: 2px; }
+QSlider::handle:horizontal { background: @primary; margin: -5px 0; width: 14px; border-radius: 7px; }
+QSlider::handle:horizontal:focus { border: 1px solid @text; }
+QSlider::handle:horizontal:hover { background: @actionHover; }
+QSplitter::handle:hover { background: @accent; }
 QToolButton#Brand { background: @selection; border-radius: 10px; padding: 8px; }
 QToolButton#QuickAccess { background: @base; border-color: @border; padding: 4px 10px; color: @muted; }
 QToolButton#QuickAccess:hover, QToolButton#QuickAccess:focus { border-color: @accent; color: @text; }
-QLineEdit, QComboBox { background: @base; border: 1px solid @border; border-radius: 5px; padding: 5px 7px; min-height: 18px; }
-QComboBox { padding-right: 18px; }
-QSpinBox { min-height: 28px; }
+QLineEdit, QComboBox, QSpinBox { background: @base; border: 1px solid @border; border-radius: 5px; padding: 5px 7px; min-height: 18px; }
+QComboBox, QSpinBox { padding-right: 26px; }
+QComboBox::drop-down { border: none; width: 26px; }
+QComboBox::down-arrow { image: url(:/icons/material/down-@scheme.svg); width: 14px; height: 14px; }
+QSpinBox::up-button, QSpinBox::down-button { subcontrol-origin: border; width: 26px; border: none; }
+QSpinBox::up-button { subcontrol-position: top right; }
+QSpinBox::down-button { subcontrol-position: bottom right; }
+QSpinBox::up-arrow { image: url(:/icons/material/up-@scheme.svg); width: 12px; height: 12px; }
+QSpinBox::down-arrow { image: url(:/icons/material/down-@scheme.svg); width: 12px; height: 12px; }
+QComboBox::drop-down:hover, QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: @hover; border-radius: 4px; }
+QComboBox QAbstractItemView { padding: 3px; outline: none; selection-background-color: @selection; }
+QLineEdit:hover:!disabled:!focus, QComboBox:hover:!disabled:!focus, QSpinBox:hover:!disabled:!focus { border-color: @muted; }
 QComboBox QLineEdit, QSpinBox QLineEdit { border: none; padding: 0; min-height: 0; }
 QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: @disabled; background: @chrome; }
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus { border-color: @accent; }
 QCheckBox, QRadioButton { spacing: 6px; padding: 3px 0; border: 1px solid transparent; border-radius: 3px; }
+QCheckBox::indicator, QRadioButton::indicator { width: 16px; height: 16px; }
 QCheckBox:focus, QRadioButton:focus { border-color: @accent; }
 QGroupBox { margin-top: 9px; padding-top: 10px; border: 1px solid @edge; border-radius: 6px; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
@@ -84,7 +115,13 @@ QWidget#ApplicationCard { background: @panel; border: 1px solid @edge; border-ra
 QListWidget#SettingsNav { background: @panel; border: 1px solid @edge; }
 QListWidget#SettingsNav::item { padding: 9px 8px; }
 QListWidget#SettingsNav:focus { border-color: @accent; }
-QDialogButtonBox { margin-top: 6px; }
+QDialog QDialogButtonBox { margin-top: 6px; }
+QDialog#InlineFind QDialogButtonBox { margin-top: 0; }
+QDialog#InlineFind QDialogButtonBox QPushButton { min-width: 0; padding-left: 8px; padding-right: 8px; }
+QWidget#ApplicationCard QLabel { background: transparent; }
+QLabel#ImageCanvas { background-image: url(:/images/checkerboard.png); }
+QScrollArea#ImageViewer { border: none; background: @panel; }
+QTextEdit#ConsoleOutput { background: @base; padding: 5px 8px; border: none; }
 QScrollBar:vertical { background: transparent; width: 13px; margin: 0; }
 QScrollBar:horizontal { background: transparent; height: 13px; margin: 0; }
 QScrollBar::handle { background: @border; border-radius: 4px; margin: 2px; min-height: 24px; min-width: 24px; }

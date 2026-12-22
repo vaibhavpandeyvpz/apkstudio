@@ -121,9 +121,7 @@ ApplicationDialog::ApplicationDialog(const Project &project, const QStringList &
     setWindowTitle(tr("Application properties — %1").arg(QDir(p.root).dirName()));
     setObjectName("ApplicationProperties");
     resize(940, 650);
-    auto layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 16, 16, 14);
-    layout->setSpacing(10);
+    auto layout = Studio::dialogLayout(this);
     auto body = new QHBoxLayout;
     body->setSpacing(14);
     auto side = new QVBoxLayout;
@@ -139,7 +137,7 @@ ApplicationDialog::ApplicationDialog(const Project &project, const QStringList &
     side->addWidget(card);
     navigation = new QListWidget;
     navigation->setAccessibleName(tr("Application sections"));
-    navigation->setFixedWidth(192);
+    navigation->setFixedWidth(qMax(192, fontMetrics().horizontalAdvance(tr("Icons and branding")) + 64));
     navigation->setIconSize({18,18});
     navigation->setObjectName("SettingsNav");
     side->addWidget(navigation, 1);
@@ -172,6 +170,7 @@ ApplicationDialog::ApplicationDialog(const Project &project, const QStringList &
     body->addWidget(pages, 1);
     layout->addLayout(body, 1);
     notice = note({});
+    notice->setProperty("secondary", false);
     notice->setTextInteractionFlags(Qt::TextSelectableByMouse);
     notice->hide();
     layout->addWidget(notice);
@@ -185,10 +184,10 @@ ApplicationDialog::ApplicationDialog(const Project &project, const QStringList &
     };
     action(tr("Restore last change…"), [this] { review(true, false, true); })->setEnabled(hasBackup(p.root));
     actions->addStretch();
-    action(tr("Cancel"), [this] { reject(); });
     action(tr("Preview changes"), [this] { review(false); });
     action(tr("Apply and build…"), [this] { review(true, true); });
     action(tr("Apply…"), [this] { review(true); })->setDefault(true);
+    action(tr("Cancel"), [this] { reject(); });
     layout->addLayout(actions);
     for (auto button : findChildren<QPushButton *>()) button->setAutoDefault(false);
     updatePreview();
@@ -198,10 +197,10 @@ QWidget *ApplicationDialog::general()
 {
     auto page = new QWidget;
     auto layout = new QVBoxLayout(page);
+    layout->setContentsMargins(4, 4, 4, 4);
     layout->setSpacing(12);
     layout->addWidget(note(tr("Application identity"), true));
-    auto form = new QFormLayout;
-    form->setSpacing(9);
+    auto form = Studio::form();
     label = new QLineEdit(localName(p.label()));
     label->setObjectName("ApplicationName");
     label->setAccessibleName(tr("Application name"));
@@ -238,23 +237,20 @@ QWidget *ApplicationDialog::general()
     syncLauncher = new QCheckBox(tr("Update launcher overrides when changing the name or icon"));
     syncLauncher->setToolTip(tr("Also change explicit labels and icons on launcher activities and aliases."));
     form->addRow(QString(), syncLauncher);
-    layout->addLayout(form);
-    layout->addWidget(note(tr("Version and compatibility"), true));
-    auto versions = new QFormLayout;
-    versions->setSpacing(9);
+    form->addRow(Studio::heading(tr("Version and compatibility")));
     auto field = [&](const QString &key, const QString &name) {
         auto input = new QLineEdit(p.settings.value(key));
         input->setObjectName(key);
         input->setPlaceholderText(tr("Not declared in apktool.yml"));
         input->setEnabled(p.settings.contains(key));
-        versions->addRow(name, input);
+        form->addRow(name, input);
         fields.insert(key, input);
     };
     field("versionName", tr("Version name"));
     field("versionCode", tr("Version code"));
     field("minSdkVersion", tr("Minimum SDK"));
     field("targetSdkVersion", tr("Target SDK"));
-    layout->addLayout(versions);
+    layout->addLayout(form);
     layout->addWidget(note(tr("SDK changes can affect runtime behavior and required permissions. Review compatibility before building.")));
     if (!p.warnings.isEmpty()) layout->addWidget(note(tr("%1 files could not be indexed. See the change preview for details.").arg(p.warnings.size())));
     layout->addStretch();
@@ -266,6 +262,7 @@ QWidget *ApplicationDialog::branding()
 {
     auto page = new QWidget;
     auto layout = new QVBoxLayout(page);
+    layout->setContentsMargins(4, 4, 4, 4);
     layout->setSpacing(10);
     layout->addWidget(note(tr("Launcher icon"), true));
     auto paths = p.variants(p.icon);
@@ -300,7 +297,7 @@ QWidget *ApplicationDialog::branding()
     actions->addWidget(reset);
     actions->addStretch();
     layout->addLayout(actions);
-    auto form = new QFormLayout;
+    auto form = Studio::form();
     padding = new QSlider(Qt::Horizontal);
     padding->setRange(0, 35);
     padding->setValue(10);
@@ -311,6 +308,7 @@ QWidget *ApplicationDialog::branding()
     transparent = new QCheckBox(tr("Transparent legacy background"));
     transparent->setChecked(true);
     auto row = new QHBoxLayout;
+    row->setSpacing(8);
     row->addWidget(background);
     row->addWidget(transparent);
     form->addRow(tr("Background"), row);
@@ -375,6 +373,7 @@ QWidget *ApplicationDialog::refactor()
 {
     auto page = new QWidget;
     auto layout = new QVBoxLayout(page);
+    layout->setContentsMargins(4, 4, 4, 4);
     layout->addWidget(note(tr("Rename package"), true));
     layout->addWidget(note(tr("This changes the application ID and moves matching Smali classes across dex folders. The new ID identifies a separate app on the device.")));
     package = new QLineEdit(p.id);
@@ -391,6 +390,7 @@ QWidget *ApplicationDialog::resourceEditor()
 {
     auto page = new QWidget;
     auto layout = new QVBoxLayout(page);
+    layout->setContentsMargins(4, 4, 4, 4);
     auto row = new QHBoxLayout;
     type = new QComboBox;
     type->setAccessibleName(tr("Resource type"));
@@ -582,6 +582,7 @@ QWidget *ApplicationDialog::manifestEditor()
 {
     auto page = new QWidget;
     auto layout = new QVBoxLayout(page);
+    layout->setContentsMargins(4, 4, 4, 4);
     auto query = search(tr("Filter components, intent filters, metadata or permissions"));
     layout->addWidget(query);
     auto tree = table({tr("Declaration"),tr("Name or action"),tr("Details")}, tr("Manifest entries"));
@@ -689,6 +690,7 @@ QWidget *ApplicationDialog::network()
 {
     auto page = new QWidget;
     auto layout = new QVBoxLayout(page);
+    layout->setContentsMargins(4, 4, 4, 4);
     layout->addWidget(note(tr("Network security declarations"), true));
     layout->addWidget(note(tr("Read-only report of declared settings. Domain rules can inherit from their parent. Native libraries and runtime behavior are outside this report.")));
     auto tree = table({tr("Scope"),tr("Setting"),tr("Value")}, tr("Network security"));
@@ -836,7 +838,7 @@ void ApplicationDialog::review(bool commit, bool rebuild, bool undo, bool batch)
         QDialog selector(this);
         selector.setWindowTitle(tr("Apply to open projects"));
         selector.resize(520, 360);
-        auto layout = new QVBoxLayout(&selector);
+        auto layout = Studio::dialogLayout(&selector);
         layout->addWidget(note(tr("Choose saved projects to receive the changed name, icon, version and SDK settings. Other pending edits will be discarded when you apply.")));
         auto list = new QListWidget;
         for (const auto &root : projects) {
@@ -907,7 +909,7 @@ bool ApplicationDialog::showPreview(const QList<Plan> &plans, const QString &ver
     dialog.setObjectName("ApplicationReview");
     dialog.setWindowTitle(tr("Review changes"));
     dialog.resize(1040, 640);
-    auto layout = new QVBoxLayout(&dialog);
+    auto layout = Studio::dialogLayout(&dialog);
     auto files = new QListWidget;
     files->setAccessibleName(tr("Changed files"));
     files->setTextElideMode(Qt::ElideMiddle);

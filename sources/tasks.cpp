@@ -19,6 +19,7 @@
 #include <QStatusBar>
 #include <QThread>
 #include <QTime>
+#include <QXmlStreamReader>
 
 void MainWindow::setupBuildTools(QToolBar *top)
 {
@@ -118,23 +119,36 @@ void MainWindow::setupTasks()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     m_TaskBar = new QWidget;
-    auto progress = new QHBoxLayout(m_TaskBar);
-    progress->setContentsMargins(10, 4, 8, 4);
+    m_TaskBar->setObjectName("TaskBar");
+    auto header = new QBoxLayout(QBoxLayout::LeftToRight, m_TaskBar);
+    header->setContentsMargins(12, 6, 10, 6);
+    auto progress = new QHBoxLayout;
+    header->addLayout(progress, 1);
+    progress->setSpacing(10);
+    m_TaskResult = new QLabel;
+    progress->addWidget(m_TaskResult);
+    m_TaskTime = new QLabel;
+    m_TaskTime->setProperty("secondary", true);
+    m_TaskTime->setAccessibleName(tr("Elapsed time"));
+    connect(&m_TaskTick, &QTimer::timeout, this, &MainWindow::updateTaskStatus);
     m_TaskLabel = new QLabel;
     m_TaskLabel->setTextFormat(Qt::PlainText);
     m_TaskLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     progress->addWidget(m_TaskLabel, 1);
     m_TaskProgress = new QProgressBar;
     m_TaskProgress->setAccessibleName(tr("Task progress"));
-    m_TaskProgress->setFixedWidth(170);
-    progress->addWidget(m_TaskProgress);
+    m_TaskProgress->setTextVisible(false);
+    m_TaskProgress->setFixedHeight(3);
+    progress->addWidget(m_TaskTime);
     m_Stop = new QPushButton(tr("Cancel"));
     progress->addWidget(m_Stop);
     connect(m_Stop, &QPushButton::clicked, this, [this] {
         if (!m_Task) return;
         m_Task->requestInterruption();
-        m_TaskLabel->setText(tr("Cancelling…"));
         m_Stop->setEnabled(false);
+        m_TaskCancel->setEnabled(false);
+        m_TaskStage = tr("Cancelling…");
+        updateTaskStatus();
     });
     m_OutputActions = new QWidget;
     auto actions = new QHBoxLayout(m_OutputActions);
@@ -149,8 +163,11 @@ void MainWindow::setupTasks()
     m_OutputInstall = add(tr("Install…"), [this] { installApk(m_OutputPath); });
     add(tr("Reveal in folder"), [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(m_OutputPath).absolutePath())); });
     add(tr("Copy path"), [this] { QApplication::clipboard()->setText(QDir::toNativeSeparators(m_OutputPath)); });
-    progress->addWidget(m_OutputActions);
+    header->addWidget(m_OutputActions, 0, Qt::AlignRight);
+    m_TaskBar->installEventFilter(this);
     layout->addWidget(m_TaskBar);
+    layout->addWidget(m_TaskProgress);
+    m_TaskProgress->hide();
     m_TaskBar->hide();
     m_BuildErrors = new QTreeWidget;
     m_BuildErrors->setAccessibleName(tr("Build errors"));
@@ -163,7 +180,8 @@ void MainWindow::setupTasks()
         const auto path = item->data(0, Qt::UserRole).toString();
         openFile(path);
         if (auto editor = qobject_cast<SourceCodeEdit *>(findTabWidget(path))) {
-            editor->gotoLine(item->data(0, Qt::UserRole + 1).toInt());
+            const int line = item->data(0, Qt::UserRole + 1).toInt();
+            if (line > 0) editor->gotoLine(line);
             editor->setFocus();
         }
     };
@@ -180,6 +198,39 @@ void MainWindow::setupTasks()
 
 void MainWindow::attachNotifications()
 {
+    // The status bar is recreated when tool versions change. The running
+    // job and its clock belong to the window, independent of either view.
+    m_TaskStatus = new QWidget;
+    m_TaskStatus->setObjectName("TaskStatus");
+    auto row = new QHBoxLayout(m_TaskStatus);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(0);
+    m_TaskLink = new QToolButton;
+    m_TaskLink->setObjectName("TaskLink");
+    m_TaskLink->setFocusPolicy(Qt::StrongFocus);
+    m_TaskLink->setCursor(Qt::PointingHandCursor);
+    connect(m_TaskLink, &QToolButton::clicked, this, [this] {
+        m_DockConsole->show();
+        m_DockConsole->raise();
+        m_EditConsole->moveCursor(QTextCursor::End);
+        m_EditConsole->setFocus();
+    });
+    row->addWidget(m_TaskLink);
+    m_TaskCancel = new QToolButton;
+    m_TaskCancel->setObjectName("TaskCancel");
+    m_TaskCancel->setIcon(Studio::icon("stop"));
+    m_TaskCancel->setIconSize({16,16});
+    m_TaskCancel->setFocusPolicy(Qt::StrongFocus);
+    m_TaskCancel->setToolTip(tr("Cancel running task"));
+    m_TaskCancel->setAccessibleName(m_TaskCancel->toolTip());
+    connect(m_TaskCancel, &QToolButton::clicked, m_Stop, &QPushButton::click);
+    row->addWidget(m_TaskCancel);
+    statusBar()->addPermanentWidget(m_TaskStatus);
+    m_TaskStatus->setVisible(m_Task != nullptr);
+    if (m_Task) {
+        m_TaskCancel->setEnabled(m_Stop->isEnabled());
+        updateTaskStatus();
+    }
     auto history = new QToolButton;
     history->setAccessibleName(tr("Notifications"));
     history->setIcon(Studio::icon("info"));
@@ -218,11 +269,21 @@ void MainWindow::startTask(const QString &title, const QString &folder, ToolTask
         return;
     }
     m_TaskFolder = folder;
-    m_TaskLabel->setText(title);
+    m_TaskTitle = title;
+    m_TaskStage.clear();
+    m_TaskClock.start();
+    m_TaskTick.start(1000);
+    m_TaskResult->setPixmap(Studio::icon("terminal").pixmap(QSize(18, 18), devicePixelRatioF()));
+    m_TaskResult->setAccessibleName(tr("Running"));
+    m_TaskCancel->setEnabled(true);
+    m_TaskStatus->show();
     m_Stop->show();
     m_Stop->setEnabled(true);
     m_TaskProgress->show();
-    m_TaskProgress->setRange(0, 0);
+    // Build tools report stages, not a measured fraction of total work.
+    const bool still = QSettings().value("reduce_motion", false).toBool();
+    m_TaskProgress->setRange(0, still ? 1 : 0);
+    if (still) m_TaskProgress->setValue(1);
     m_OutputActions->hide();
     m_OutputSign->hide();
     m_OutputInstall->show();
@@ -230,27 +291,38 @@ void MainWindow::startTask(const QString &title, const QString &folder, ToolTask
     m_BuildErrors->clear();
     m_BuildErrors->hide();
     m_TaskBadge->show();
+    m_TaskBadge->setAccessibleName(title);
     m_TaskBar->show();
     m_DockConsole->show();
     m_DockConsole->raise();
-    m_StatusMessage->setText(title);
+    m_EditConsole->moveCursor(QTextCursor::End);
+    m_StatusMessage->setText(folder.isEmpty() ? title : QDir(folder).dirName());
+    m_StatusMessage->setToolTip(folder.toHtmlEscaped());
     auto result = std::make_shared<ToolTask::Result>(ToolTask::Failed);
     m_Task = QThread::create([this, job, result] {
         auto thread = QThread::currentThread();
-        auto report = [this, thread](int value, const QString &message) {
-            QMetaObject::invokeMethod(this, [this, thread, value, message] {
+        auto report = [this, thread](int, const QString &message) {
+            QMetaObject::invokeMethod(this, [this, thread, message] {
                 if (thread != m_Task || !m_Stop->isEnabled()) return;
-                m_TaskLabel->setText(message);
-                m_TaskProgress->setRange(0, 100);
-                m_TaskProgress->setValue(value);
+                m_TaskStage = QString(message).replace("...", "…");
+                updateTaskStatus();
             }, Qt::QueuedConnection);
         };
         const bool ok = job(report);
         *result = thread->isInterruptionRequested() ? ToolTask::Cancelled : ok ? ToolTask::Succeeded : ToolTask::Failed;
     });
+    updateTaskStatus();
     updateBuildActions();
     connect(m_Task, &QThread::finished, this, [this, finish, result] {
         m_Task->wait();
+        m_TaskTick.stop();
+        updateTaskStatus();
+        m_TaskStatus->hide();
+        const bool failed = *result == ToolTask::Failed;
+        const auto icon = failed ? "error" : *result == ToolTask::Cancelled ? "close" : "check";
+        m_TaskResult->setPixmap(Studio::icon(icon).pixmap(QSize(18, 18), devicePixelRatioF(),
+            QIcon::Normal, *result == ToolTask::Succeeded ? QIcon::On : QIcon::Off));
+        m_TaskResult->setAccessibleName(failed ? tr("Failed") : *result == ToolTask::Cancelled ? tr("Cancelled") : tr("Completed"));
         m_Task->deleteLater();
         m_Task = nullptr;
         m_TaskBadge->hide();
@@ -283,13 +355,23 @@ void MainWindow::collectErrors(const QStringList &lines)
         if (!info.isFile() || relative.startsWith("../") || QDir::isAbsolutePath(relative)) continue;
         static const QRegularExpression prefix(R"(^[\s:,\d\]]*)");
         const auto detail = message.mid(match.capturedEnd()).remove(prefix);
-        auto item = new QTreeWidgetItem(m_BuildErrors, {
-            tr("%1  ·  Line %2    %3").arg(info.fileName(), match.captured(2), detail)
-        });
+        int line = match.captured(2).toInt();
+        // Some resource compiler errors have a zero line number. Recover
+        // the location for small, malformed XML files when possible.
+        if (!line && info.suffix().compare("xml", Qt::CaseInsensitive) == 0 && info.size() <= 2 * 1024 * 1024) {
+            QFile input(info.absoluteFilePath());
+            if (input.open(QIODevice::ReadOnly)) {
+                QXmlStreamReader xml(&input);
+                while (!xml.atEnd() && xml.readNext() != QXmlStreamReader::DTD) {}
+                if (xml.hasError()) line = int(xml.lineNumber());
+            }
+        }
+        const auto location = line > 0 ? tr("%1  ·  Line %2").arg(info.fileName()).arg(line) : info.fileName();
+        auto item = new QTreeWidgetItem(m_BuildErrors, {location + "    " + detail});
         item->setData(0, Qt::UserRole, info.absoluteFilePath());
-        item->setData(0, Qt::UserRole + 1, match.captured(2).toInt());
+        item->setData(0, Qt::UserRole + 1, line);
         item->setIcon(0, Studio::icon("error"));
-        item->setToolTip(0, tr("Open %1 at line %2").arg(relative, match.captured(2)));
+        item->setToolTip(0, line > 0 ? tr("Open %1 at line %2").arg(relative).arg(line) : tr("Open %1").arg(relative));
     }
     const int rows = m_BuildErrors->topLevelItemCount();
     if (rows) {
@@ -360,4 +442,52 @@ void MainWindow::installApk(const QString &path)
         return result == ToolTask::Cancelled ? tr("Installation cancelled.")
             : result == ToolTask::Succeeded ? tr("Installed on %1").arg(device) : tr("Installation failed. See Console.");
     });
+}
+
+void MainWindow::updateTaskStatus()
+{
+    if (!m_Task) return;
+    const auto seconds = m_TaskClock.elapsed() / 1000;
+    const auto duration = QString("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0'));
+    m_TaskTime->setText(duration);
+    const auto stage = m_TaskStage.isEmpty() ? m_TaskTitle : m_TaskStage;
+    const auto title = stage == m_TaskTitle ? stage : QString(m_TaskTitle).remove(QChar(0x2026)) + "   ·   " + stage;
+    m_TaskLabel->setText(title);
+    m_TaskLabel->setToolTip(title.toHtmlEscaped());
+    const auto text = m_TaskLink->fontMetrics().elidedText(stage, Qt::ElideRight, qBound(130, width() / 5, 215));
+    const auto caption = text + "   " + duration;
+    m_TaskLink->setMinimumWidth(m_TaskLink->fontMetrics().horizontalAdvance(caption) + 32);
+    m_TaskLink->setText(QString(caption).replace("&", "&&"));
+    m_TaskLink->setToolTip(tr("%1\nShow task in Console").arg(title.toHtmlEscaped()));
+    m_TaskLink->setAccessibleName(tr("Show task in Console · %1").arg(title));
+}
+
+void MainWindow::taskOutput(QThread *worker, const QStringList &lines)
+{
+    appendConsole(lines.join('\n'));
+    if (!m_Task || worker != m_Task || !m_Stop->isEnabled()) return;
+    // Only display known tool phases. Keep arbitrary output in the log.
+    const QList<QPair<QString, QString>> stages{
+        {"Smaling ", tr("Compiling Smali…")},
+        {"Building resources", tr("Compiling resources…")},
+        {"Building apk", tr("Packaging APK…")},
+        {"Copying ", tr("Copying files…")},
+        {"Importing ", tr("Packaging APK…")},
+        {"Baksmaling ", tr("Decoding Smali…")},
+        {"Loading resource table", tr("Reading resources…")},
+        {"Decoding ", tr("Decoding resources…")},
+        {"Decoding AndroidManifest", tr("Decoding manifest…")},
+        {"Generating values", tr("Writing resources…")}
+    };
+    for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
+        if (!it->startsWith("I: ")) continue;
+        const auto line = QStringView(*it).mid(3);
+        for (auto phase = stages.crbegin(); phase != stages.crend(); ++phase) {
+            if (line.startsWith(phase->first, Qt::CaseInsensitive)) {
+                m_TaskStage = phase->second;
+                updateTaskStatus();
+                return;
+            }
+        }
+    }
 }

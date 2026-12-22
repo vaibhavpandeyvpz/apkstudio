@@ -163,7 +163,7 @@ Choose **Project → Build APK** to start from the default options or a clean re
 
 Use **Project → Build, sign and install...** (Ctrl+Shift+B) to choose build options and a device. Save any pending project edits when prompted. APK Studio signs the new build using your configured key or the default debug key, saves a new signed APK in `dist` and installs it on the selected device. Existing outputs are preserved. This command manages the output path, so omit `-o` and `--output` from extra arguments.
 
-Follow the active task in **Console**. You can continue editing while it runs. Saves to the project are paused until the task finishes. Choose **Cancel** to stop the tool and skip subsequent steps. Files already written may remain on disk.
+The green status bar control shows the current task stage and elapsed time, even when **Console** is hidden. Select it to reopen the live log or use its stop button to cancel. The moving bar indicates activity when the tool provides no exact percentage. **Settings → Appearance → Reduce motion** keeps the bar still. You can continue editing while a task runs. Saves to the project are paused until the task finishes. Choose **Cancel** to stop the tool and skip subsequent steps. Files already written may remain on disk.
 
 Open a reported source location from Console to inspect an error. When a build succeeds, use **Reveal in folder**, **Copy path** or **Sign**. Signed results offer **Install**. The information icon on the status bar opens the notification history.
 

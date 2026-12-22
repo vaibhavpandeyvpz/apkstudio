@@ -1,4 +1,6 @@
 #include <QDir>
+#include <QScrollArea>
+#include <QScreen>
 #include <QLabel>
 #include "studio.h"
 #include <QFileDialog>
@@ -10,13 +12,43 @@
 #include <QVBoxLayout>
 #include "apkdecompiledialog.h"
 
+namespace {
+// Keep the actions accessible when both sets of advanced options are open.
+class ImportOptions : public QScrollArea
+{
+public:
+    using QScrollArea::QScrollArea;
+    QSize sizeHint() const override
+    {
+        auto size = widget()->sizeHint();
+        const int available = screen()->availableGeometry().height();
+        size.setHeight(qMin(size.height(), qMax(170, available - 180)));
+        return size;
+    }
+};
+}
+
 ApkDecompileDialog::ApkDecompileDialog(const QString &apk, QWidget *parent, int apktoolMajor)
     : QDialog(parent), m_Major(apktoolMajor)
 {
-    auto layout = new QVBoxLayout(this);
-    layout->addLayout(buildForm(apk));
+    auto layout = Studio::dialogLayout(this);
+    auto scroll = new ImportOptions(this);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    auto page = new QWidget;
+    auto form = buildForm(apk);
+    form->setContentsMargins(0, 0, 2, 0);
+    page->setLayout(form);
+    scroll->setWidget(page);
+    layout->addWidget(scroll);
     layout->addWidget(buildButtonBox());
-    layout->setContentsMargins(18, 18, 18, 18);
+    const auto fitOptions = [this, page, scroll] {
+        page->layout()->invalidate();
+        scroll->updateGeometry();
+        adjustSize();
+    };
+    connect(m_CheckJava, &QCheckBox::toggled, this, fitOptions);
+    connect(page->findChild<QToolButton *>("DecodeOptions"), &QToolButton::toggled, this, fitOptions);
     setMinimumWidth(610);
     setWindowTitle(tr("Open APK"));
 }
@@ -33,7 +65,7 @@ QWidget *ApkDecompileDialog::buildButtonBox()
     decompile->setDefault(true);
     auto note = new QLabel(this);
     note->setWordWrap(true);
-    note->setStyleSheet("color:" + Studio::error().name());
+    note->setProperty("error", true);
     layout()->addWidget(note);
     const auto validate = [this, note, decompile] {
         const auto path = folder().trimmed();
@@ -43,7 +75,7 @@ QWidget *ApkDecompileDialog::buildButtonBox()
         note->setText(invalid ? tr("Choose a valid output folder.") :
             file.exists() ? tr("This folder already exists. Choose a new folder to avoid a conflict.") : QString());
         note->setVisible(!note->text().isEmpty());
-        m_EditFolder->setAccessibleDescription(note->text());
+        Studio::fieldError(m_EditFolder, invalid ? note->text() : QString());
     };
     connect(m_EditFolder, &QLineEdit::textChanged, this, validate);
     validate();
@@ -55,19 +87,24 @@ QWidget *ApkDecompileDialog::buildButtonBox()
 
 QLayout *ApkDecompileDialog::buildForm(const QString &apk)
 {
-    auto layout = new QFormLayout();
-    layout->setSpacing(10);
+    auto layout = Studio::form();
+    layout->addRow(Studio::heading(tr("Project files")));
     layout->addRow(tr("APK"), m_EditApk = new QLineEdit(apk, this));
     m_EditApk->setReadOnly(true);
+    m_EditApk->setToolTip(apk.toHtmlEscaped());
     auto output = new QHBoxLayout();
+    output->setSpacing(8);
     output->addWidget(m_EditFolder = new QLineEdit(apk + "-decompiled", this));
-    auto button = new QPushButton(tr("Browse"), this);
+    auto button = new QPushButton(Studio::icon("folder_open"), tr("Browse…"), this);
+    button->setAutoDefault(false);
     connect(button, &QPushButton::clicked, this, &ApkDecompileDialog::handleBrowseFolder);
     output->addWidget(button);
+    m_EditFolder->setObjectName("OutputFolder");
     m_EditFolder->setAccessibleName(tr("Output folder"));
     layout->addRow(tr("Output folder"), output);
 
     auto decode = new QHBoxLayout();
+    decode->setSpacing(16);
     decode->addWidget(m_CheckSmali = new QCheckBox(tr("Smali"), this));
     decode->addWidget(m_CheckResources = new QCheckBox(tr("Resources"), this));
     decode->addStretch();
@@ -75,6 +112,7 @@ QLayout *ApkDecompileDialog::buildForm(const QString &apk)
     m_CheckResources->setChecked(true);
     layout->addRow(tr("Decode"), decode);
     auto advanced = new QToolButton(this);
+    advanced->setObjectName("DecodeOptions");
     advanced->setText(tr("Decode options"));
     advanced->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     advanced->setCheckable(true);
@@ -82,7 +120,7 @@ QLayout *ApkDecompileDialog::buildForm(const QString &apk)
     advanced->setArrowType(Qt::RightArrow);
     layout->addRow(QString(), advanced);
     auto panel = new QWidget(this);
-    auto controls = new QFormLayout(panel);
+    auto controls = Studio::form(panel);
     controls->setContentsMargins(0, 0, 0, 4);
     controls->setSpacing(8);
     m_NoDebug = new QCheckBox(tr("Omit debug information"), panel);
@@ -118,10 +156,9 @@ QLayout *ApkDecompileDialog::buildForm(const QString &apk)
     controls->addRow(tr("Parallel jobs"), m_Jobs);
     layout->addRow(QString(), panel);
     panel->hide();
-    connect(advanced, &QToolButton::toggled, this, [this, panel, advanced](bool expanded) {
+    connect(advanced, &QToolButton::toggled, this, [panel, advanced](bool expanded) {
         advanced->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
         panel->setVisible(expanded);
-        adjustSize();
     });
     connect(m_CheckSmali, &QCheckBox::toggled, m_NoDebug, &QWidget::setEnabled);
     const auto resourcesChanged = [this] {
@@ -140,8 +177,12 @@ QLayout *ApkDecompileDialog::buildForm(const QString &apk)
     m_EditExtraArguments->setToolTip(tr("Additional apktool command-line arguments. Separate multiple arguments with spaces."));
     layout->addRow(tr("Java sources"), m_CheckJava = new QCheckBox(tr("Decompile with JADX"), this));
     auto options = new QHBoxLayout();
+    options->setSpacing(16);
     options->addWidget(m_CheckDeobfuscate = new QCheckBox(tr("Deobfuscate"), this));
     options->addWidget(m_CheckShowBadCode = new QCheckBox(tr("Show inconsistent code"), this));
+    m_CheckJava->setObjectName("JavaSources");
+    m_CheckDeobfuscate->setObjectName("Deobfuscate");
+    m_CheckShowBadCode->setObjectName("ShowBadCode");
     options->addStretch();
     layout->addRow(tr("JADX options"), options);
     layout->addRow(tr("JADX arguments"), m_EditJadxArguments = new QLineEdit(this));
@@ -151,13 +192,14 @@ QLayout *ApkDecompileDialog::buildForm(const QString &apk)
         connect(m_CheckJava, &QCheckBox::toggled, field, &QWidget::setEnabled);
     }
     layout->addRow(tr("Version control"), m_CheckSnapshot = new QCheckBox(tr("Create a Git repository with an initial commit"), this));
+    m_EditJadxArguments->setObjectName("JadxArguments");
+    m_CheckSnapshot->setObjectName("Snapshot");
     m_CheckSnapshot->setToolTip(tr("Requires Git and a new output folder. Excludes build and dist."));
     layout->setRowVisible(options, false);
     layout->setRowVisible(m_EditJadxArguments, false);
     connect(m_CheckJava, &QCheckBox::toggled, this, [this, layout, options](bool on) {
         layout->setRowVisible(options, on);
         layout->setRowVisible(m_EditJadxArguments, on);
-        adjustSize();
     });
     const auto checkOutput = [this] {
         const bool available = !folder().trimmed().isEmpty() && !QFileInfo::exists(folder());

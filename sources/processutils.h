@@ -2,6 +2,7 @@
 #define PROCESSUTILS_H
 
 #include <QObject>
+#include <QThread>
 #include <QProcessEnvironment>
 #include <QStringList>
 
@@ -23,6 +24,7 @@ public:
     static ProcessOutput *instance();
 signals:
     void commandFinished(const ProcessResult &result);
+    void commandOutput(QThread *worker, const QStringList &lines);
     void commandStarting(const QString &exe, const QStringList &args);
 };
 

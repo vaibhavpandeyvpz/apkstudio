@@ -1,9 +1,11 @@
+#include "studio.h"
 #include "tooltask.h"
 #include <QDialog>
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QThread>
+#include <QSettings>
 #include <QVBoxLayout>
 
 namespace {
@@ -14,13 +16,17 @@ public:
     {
         setWindowTitle(title);
         setMinimumWidth(400);
-        auto layout = new QVBoxLayout(this);
-        layout->setContentsMargins(18, 18, 18, 18);
+        auto layout = Studio::dialogLayout(this);
         label = new QLabel(title, this);
         label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
         layout->addWidget(label);
         bar = new QProgressBar(this);
-        bar->setRange(0, 0);
+        bar->setTextVisible(false);
+        bar->setAccessibleName(title);
+        const bool still = QSettings().value("reduce_motion", false).toBool();
+        bar->setRange(0, still ? 1 : 0);
+        if (still) bar->setValue(1);
         layout->addWidget(bar);
         cancel = new QPushButton(tr("Cancel"), this);
         layout->addWidget(cancel, 0, Qt::AlignRight);

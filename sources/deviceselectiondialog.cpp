@@ -1,3 +1,4 @@
+#include "studio.h"
 #include <QAbstractItemView>
 #include <QDebug>
 #include <QHBoxLayout>
@@ -15,11 +16,13 @@ DeviceSelectionDialog::DeviceSelectionDialog(QWidget *parent)
 {
     setWindowTitle(tr("Select device"));
     setMinimumSize(480, 240);
-    resize(480, 240);
+    resize(620, 300);
 
-    auto layout = new QVBoxLayout(this);
+    auto layout = Studio::dialogLayout(this);
     
     m_DeviceTree = new QTreeWidget(this);
+    m_DeviceTree->setAccessibleName(tr("Connected devices"));
+    m_DeviceTree->setAlternatingRowColors(true);
     m_DeviceTree->setHeaderLabels(QStringList() << tr("ID") << tr("Model") << tr("SDK version") << tr("Platform version") << tr("Status"));
     m_DeviceTree->setRootIsDecorated(false);
     m_DeviceTree->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -33,6 +36,7 @@ DeviceSelectionDialog::DeviceSelectionDialog(QWidget *parent)
     layout->addWidget(m_DeviceTree);
     layout->addWidget(m_Status = new QLabel);
     m_Status->setTextFormat(Qt::PlainText);
+    m_Status->setProperty("secondary", true);
     m_Status->setWordWrap(true);
     connect(this, &QDialog::finished, &m_Query, &QFutureWatcherBase::cancel);
     connect(&m_Query, &QFutureWatcherBase::finished, this, [this] {
@@ -47,7 +51,8 @@ DeviceSelectionDialog::DeviceSelectionDialog(QWidget *parent)
     });
 
     // Create buttons in order: Refresh, Install, Cancel
-    m_RefreshButton = new QPushButton(tr("Refresh"), this);
+    m_RefreshButton = new QPushButton(Studio::icon("refresh"), tr("Refresh"), this);
+    m_RefreshButton->setAutoDefault(false);
     m_InstallButton = new QPushButton(tr("Install"), this);
     connect(this, &QDialog::accepted, this, [this] { QSettings().setValue("last_device", selectedDeviceSerial()); });
     auto cancelButton = new QPushButton(tr("Cancel"), this);
@@ -69,8 +74,6 @@ DeviceSelectionDialog::DeviceSelectionDialog(QWidget *parent)
     buttonLayout->addWidget(cancelButton);
     
     layout->addLayout(buttonLayout);
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(10);
 
     QTimer::singleShot(0, this, &DeviceSelectionDialog::refreshDevices);
 }

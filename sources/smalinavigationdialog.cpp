@@ -1,3 +1,4 @@
+#include "studio.h"
 #include "smalinavigationdialog.h"
 #include <QDialogButtonBox>
 #include <QDir>
@@ -17,10 +18,12 @@ SmaliNavigationDialog::SmaliNavigationDialog(Smali::Lookup lookup, QWidget *pare
     : QDialog(parent), m_Lookup(lookup)
 {
     resize(720, 420);
-    auto layout = new QVBoxLayout(this);
+    auto layout = Studio::dialogLayout(this);
     auto filter = new QLineEdit(this);
     filter->setPlaceholderText(lookup == Smali::Lookup::Symbols ? tr("Filter symbols") : tr("Filter results"));
     filter->setClearButtonEnabled(true);
+    filter->setAccessibleName(filter->placeholderText());
+    filter->addAction(Studio::icon("search"), QLineEdit::LeadingPosition);
     layout->addWidget(filter);
     m_Filter = new QSortFilterProxyModel(this);
     m_Filter->setFilterCaseSensitivity(Qt::CaseInsensitive);
@@ -129,7 +132,7 @@ CallHierarchyDialog::CallHierarchyDialog(const QString &root, const QHash<QStrin
 {
     setWindowTitle(tr("Call hierarchy"));
     resize(840, 480);
-    auto layout = new QVBoxLayout(this);
+    auto layout = Studio::dialogLayout(this);
     auto title = new QLabel(method, this);
     title->setTextFormat(Qt::PlainText);
     title->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -229,7 +232,7 @@ TypeHierarchyDialog::TypeHierarchyDialog(const Smali::Overview &data, const QStr
 {
     setWindowTitle(tr("Type hierarchy"));
     resize(760, 440);
-    auto layout = new QVBoxLayout(this);
+    auto layout = Studio::dialogLayout(this);
     m_Tree = new QTreeWidget(this);
     m_Tree->setHeaderLabels({tr("Class or interface"), tr("Declared in")});
     m_Tree->setColumnWidth(0, 460);

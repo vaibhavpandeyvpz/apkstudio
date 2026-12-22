@@ -206,12 +206,23 @@ QDockWidget *MainWindow::buildConsoleDock()
 {
     auto dock = new QDockWidget(tr("Console"), this);
     m_EditConsole = new QTextEdit(dock);
+    // Keep the latest output visible when task actions or errors resize
+    // the log. Leave the scroll position alone while reading older lines.
+    auto scroll = m_EditConsole->verticalScrollBar();
+    connect(scroll, &QScrollBar::rangeChanged, m_EditConsole,
+            [edit = m_EditConsole, scroll, previous = scroll->maximum()](int, int maximum) mutable {
+        const bool follow = scroll->value() >= previous - 1 && !edit->textCursor().hasSelection();
+        previous = maximum;
+        if (follow) scroll->setValue(maximum);
+    });
+    m_EditConsole->setObjectName("ConsoleOutput");
     m_EditConsole->setAccessibleName(tr("Command output"));
     m_EditConsole->setFont(Studio::editorFont());
     m_EditConsole->setFrameStyle(QFrame::NoFrame);
     m_EditConsole->setReadOnly(true);
     m_EditConsole->document()->setMaximumBlockCount(10000);
     m_EditConsole->setLineWrapMode(QTextEdit::NoWrap);
+    connect(ProcessOutput::instance(), &ProcessOutput::commandOutput, this, &MainWindow::taskOutput);
     connect(ProcessOutput::instance(), &ProcessOutput::commandFinished, this, &MainWindow::handleCommandFinished);
     connect(ProcessOutput::instance(), &ProcessOutput::commandStarting, this, &MainWindow::handleCommandStarting);
     dock->setObjectName("ConsoleDock");
@@ -475,6 +486,7 @@ QStatusBar *MainWindow::buildStatusBar(const QMap<QString, QString> &versions)
 {
     auto statusbar = new QStatusBar(this);
     statusbar->addWidget(m_StatusMessage = new QLabel(tr("Ready"), statusbar), 1);
+    m_StatusMessage->setTextFormat(Qt::PlainText);
     m_StatusMessage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     statusbar->addPermanentWidget(m_StatusType = new QLabel(statusbar));
     m_StatusCursor = Studio::button(m_ActionGoto, statusbar, true);
@@ -566,8 +578,9 @@ static QString editorPath(QWidget *widget)
 
 int MainWindow::findTabIndex(const QString &path)
 {
+    const auto target = QDir::fromNativeSeparators(path);
     for (int i = 0; i < m_TabEditors->count(); ++i) {
-        if (editorPath(m_TabEditors->widget(i)) == path) {
+        if (QDir::fromNativeSeparators(editorPath(m_TabEditors->widget(i))) == target) {
             return i;
         }
     }
@@ -1233,6 +1246,9 @@ void MainWindow::handleClipboardDataChanged()
 
 void MainWindow::appendConsole(const QString &text, QPalette::ColorRole role)
 {
+    auto scroll = m_EditConsole->verticalScrollBar();
+    const bool follow = scroll->value() >= scroll->maximum() - 1 && !m_EditConsole->textCursor().hasSelection();
+    const int position = scroll->value();
     QTextCursor cursor(m_EditConsole->document());
     cursor.movePosition(QTextCursor::End);
     QTextCharFormat format;
@@ -1245,7 +1261,12 @@ void MainWindow::appendConsole(const QString &text, QPalette::ColorRole role)
     cursor.block().setUserState(role);
     cursor.insertText(text, format);
     const int left = m_EditConsole->horizontalScrollBar()->value();
-    m_EditConsole->setTextCursor(cursor);
+    if (follow) {
+        m_EditConsole->setTextCursor(cursor);
+        scroll->setValue(scroll->maximum());
+    } else {
+        scroll->setValue(position);
+    }
     m_EditConsole->horizontalScrollBar()->setValue(left);
 }
 
@@ -1261,9 +1282,6 @@ void MainWindow::handleCommandFinished(const ProcessResult &result)
     }
     for (const auto &line : result.error) {
         appendConsole(line, QPalette::BrightText);
-    }
-    for (const auto &line : result.output) {
-        appendConsole(line);
     }
     appendConsole(tr("Process exited with code %1.\n").arg(result.code),
                   result.code == 0 ? QPalette::Link : QPalette::BrightText);

@@ -133,6 +133,11 @@ void MainWindow::setupTabs()
 
 bool MainWindow::eventFilter(QObject *object, QEvent *event)
 {
+    if (object == m_TaskBar && event->type() == QEvent::Resize) {
+        auto layout = static_cast<QBoxLayout *>(m_TaskBar->layout());
+        const bool stack = m_TaskBar->width() < 570;
+        layout->setDirection(stack ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    }
     if (event->type() == QEvent::Leave && object == m_ProjectsTree->viewport() && m_RowAction) {
         m_RowAction->hide();
     }

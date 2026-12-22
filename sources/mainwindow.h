@@ -4,6 +4,7 @@
 #include <QDockWidget>
 #include <QFutureWatcher>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QSet>
 #include <QFileSystemWatcher>
@@ -47,7 +48,8 @@ public:
     bool openMatch(const SearchMatch &match);
     QWidget* findTabWidget(const QString& path);
 protected:
-    void closeEvent(QCloseEvent *event);
+    void closeEvent(QCloseEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
 private:
@@ -199,7 +201,19 @@ private:
                    std::function<QString(ToolTask::Result)> finish);
     QThread *m_Task = nullptr;
     QString m_TaskFolder;
+    QString m_TaskTitle, m_TaskStage;
+    QElapsedTimer m_TaskClock;
+    QTimer m_TaskTick;
+    QWidget *m_TaskStatus = nullptr;
+    QToolButton *m_TaskLink = nullptr;
+    QToolButton *m_TaskCancel = nullptr;
+    QLabel *m_TaskTime = nullptr;
+    QLabel *m_TaskResult = nullptr;
+    void updateTaskStatus();
+    void taskOutput(QThread *worker, const QStringList &lines);
     QMenu *m_BuildOptions = nullptr;
+    QToolButton *m_OpenButton = nullptr;
+    QToolButton *m_QuickButton = nullptr;
     QToolButton *m_ProjectTarget = nullptr;
     QToolButton *m_DeviceTarget = nullptr;
     QMenu *m_Notifications = nullptr;

@@ -1,3 +1,5 @@
+#include <QLabel>
+#include "studio.h"
 #include <QAbstractButton>
 #include <QDir>
 #include <QFileDialog>
@@ -11,13 +13,11 @@
 KeystoreGenerateDialog::KeystoreGenerateDialog(QWidget *parent)
     : QDialog(parent)
 {
-    auto layout = new QVBoxLayout(this);
+    auto layout = Studio::dialogLayout(this);
     layout->addLayout(buildForm());
     layout->addWidget(buildButtonBox());
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(10);
-    setMinimumSize(400, 280);
-    setWindowTitle(tr("Generate Keystore"));
+    setMinimumWidth(540);
+    setWindowTitle(tr("Generate keystore"));
     
     // Initial validation
     validateInputs();
@@ -60,22 +60,22 @@ int KeystoreGenerateDialog::keySize() const
 
 QLayout *KeystoreGenerateDialog::buildForm()
 {
-    auto layout = new QFormLayout();
+    auto layout = Studio::form();
     
-    // Keystore path
-    layout->addRow(tr("Keystore Path"), m_EditKeystorePath = new QLineEdit(this));
-    m_EditKeystorePath->setPlaceholderText(tr("e.g., /path/to/my.keystore"));
-    QPushButton* browseButton = new QPushButton(tr("Browse"), this);
-    connect(browseButton, &QPushButton::pressed, this, &KeystoreGenerateDialog::handleBrowseKeystore);
-    auto browseLayout = new QHBoxLayout();
-    browseLayout->addWidget(browseButton);
-    auto empty = new QWidget(this);
-    empty->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
-    browseLayout->addWidget(empty);
-    layout->addRow("", browseLayout);
-    
+    auto path = new QHBoxLayout;
+    path->setSpacing(8);
+    m_EditKeystorePath = new QLineEdit(this);
+    m_EditKeystorePath->setAccessibleName(tr("Keystore path"));
+    m_EditKeystorePath->setPlaceholderText(tr("Choose a new .jks or .keystore file"));
+    connect(m_EditKeystorePath, &QLineEdit::textChanged, this, &KeystoreGenerateDialog::validateInputs);
+    auto browse = new QPushButton(Studio::icon("folder_open"), tr("Browse…"), this);
+    browse->setAutoDefault(false);
+    connect(browse, &QPushButton::clicked, this, &KeystoreGenerateDialog::handleBrowseKeystore);
+    path->addWidget(m_EditKeystorePath, 1);
+    path->addWidget(browse);
+    layout->addRow(tr("Keystore path"), path);
     // Keystore password
-    layout->addRow(tr("Keystore Password"), m_EditKeystorePassword = new QLineEdit(this));
+    layout->addRow(tr("Keystore password"), m_EditKeystorePassword = new QLineEdit(this));
     m_EditKeystorePassword->setEchoMode(QLineEdit::Password);
     m_EditKeystorePassword->setPlaceholderText(tr("Enter keystore password"));
     connect(m_EditKeystorePassword, &QLineEdit::textChanged, this, &KeystoreGenerateDialog::validateInputs);
@@ -86,12 +86,12 @@ QLayout *KeystoreGenerateDialog::buildForm()
     connect(m_EditAlias, &QLineEdit::textChanged, this, &KeystoreGenerateDialog::validateInputs);
     
     // Alias password
-    layout->addRow(tr("Alias Password"), m_EditAliasPassword = new QLineEdit(this));
+    layout->addRow(tr("Alias password"), m_EditAliasPassword = new QLineEdit(this));
     m_EditAliasPassword->setEchoMode(QLineEdit::Password);
     m_EditAliasPassword->setPlaceholderText(tr("Enter alias password"));
     connect(m_EditAliasPassword, &QLineEdit::textChanged, this, &KeystoreGenerateDialog::validateInputs);
     
-    // Validity (days)
+    layout->addRow(Studio::heading(tr("Key settings")));
     m_SpinValidity = new QSpinBox(this);
     m_SpinValidity->setMinimum(1);
     m_SpinValidity->setMaximum(99999);
@@ -102,7 +102,7 @@ QLayout *KeystoreGenerateDialog::buildForm()
     // Key algorithm
     m_ComboKeyAlgorithm = new QComboBox(this);
     m_ComboKeyAlgorithm->addItems(QStringList() << "RSA" << "DSA" << "EC");
-    layout->addRow(tr("Key Algorithm"), m_ComboKeyAlgorithm);
+    layout->addRow(tr("Key algorithm"), m_ComboKeyAlgorithm);
     
     // Key size
     m_SpinKeySize = new QSpinBox(this);
@@ -111,9 +111,8 @@ QLayout *KeystoreGenerateDialog::buildForm()
     m_SpinKeySize->setValue(2048);
     m_SpinKeySize->setSingleStep(512);
     m_SpinKeySize->setSuffix(tr(" bits"));
-    layout->addRow(tr("Key Size"), m_SpinKeySize);
+    layout->addRow(tr("Key size"), m_SpinKeySize);
     
-    layout->setSpacing(10);
     return layout;
 }
 
@@ -130,7 +129,7 @@ QWidget *KeystoreGenerateDialog::buildButtonBox()
 void KeystoreGenerateDialog::handleBrowseKeystore()
 {
     const QString path = QFileDialog::getSaveFileName(this,
-                                                      tr("Save Keystore"),
+                                                      tr("Save keystore"),
                                                       QString(),
                                                       tr("Java Keystore (*.keystore *.jks)"));
     if (!path.isEmpty()) {

@@ -173,6 +173,7 @@ void MainWindow::createPanels()
     m_OutlineFilter->setPlaceholderText(tr("Filter symbols..."));
     m_OutlineFilter->setAccessibleName(tr("Filter document outline"));
     m_OutlineFilter->setClearButtonEnabled(true);
+    m_OutlineFilter->addAction(Studio::icon("search"), QLineEdit::LeadingPosition);
     layout->addWidget(m_OutlineFilter);
     m_Outline = new QListWidget(body);
     m_Outline->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);

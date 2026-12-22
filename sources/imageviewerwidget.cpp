@@ -10,13 +10,11 @@ ImageViewerWidget::ImageViewerWidget(QWidget *parent) :
     m_Image->setBackgroundRole(QPalette::Base);
     m_Image->setScaledContents(true);
     m_Image->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-    m_Image->setStyleSheet("QLabel {"
-        "background-color: transparent;"
-        "background-image: url(':/images/checkerboard.png');"
-        "border: 1px dashed #000000;"
-    "}");
+    setObjectName("ImageViewer");
+    m_Image->setObjectName("ImageCanvas");
+    setFrameShape(QFrame::NoFrame);
     setAlignment(Qt::AlignCenter);
-    setBackgroundRole(QPalette::Dark);
+    setBackgroundRole(QPalette::AlternateBase);
     setWidget(m_Image);
     viewport()->setCursor(Qt::OpenHandCursor);
 }

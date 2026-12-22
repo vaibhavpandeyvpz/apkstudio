@@ -10,6 +10,7 @@ FindReplaceDialog::FindReplaceDialog(bool replace, QWidget *parent)
     : QDialog(parent)
 {
     if (parent) setWindowFlags(Qt::Widget);
+    setObjectName("InlineFind");
     auto layout = new QVBoxLayout(this);
     layout->setContentsMargins(8, 4, 8, 4);
     auto line = new QHBoxLayout;
@@ -42,6 +43,8 @@ FindReplaceDialog::FindReplaceDialog(bool replace, QWidget *parent)
         connect(m_EditReplacement, &QLineEdit::returnPressed, this, &FindReplaceDialog::handleReplace);
     }
     connect(m_EditFind, &QLineEdit::returnPressed, this, &FindReplaceDialog::handleFind);
+    arrows.first()->setToolTip(tr("Previous match"));
+    arrows.last()->setToolTip(tr("Next match"));
     line->addWidget(m_Buttons);
     auto close = new QToolButton(this);
     close->setIcon(Studio::icon("close"));

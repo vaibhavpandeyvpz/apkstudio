@@ -1,15 +1,15 @@
+#include "studio.h"
 #include <QVBoxLayout>
 #include "signingconfigdialog.h"
 
 SigningConfigDialog::SigningConfigDialog(QWidget *parent)
     : QDialog(parent)
 {
-    auto layout = new QVBoxLayout(this);
+    auto layout = Studio::dialogLayout(this);
     layout->addWidget(m_Widget = new SigningConfigWidget(this));
+    m_Widget->layout()->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(buildButtonBox());
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(10);
-    setMinimumSize(320, 160);
+    setMinimumWidth(580);
     setWindowTitle(tr("Sign APK"));
 }
 

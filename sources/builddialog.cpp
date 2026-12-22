@@ -1,3 +1,4 @@
+#include "studio.h"
 #include "builddialog.h"
 #include "apkrecompileworker.h"
 #include <QCheckBox>
@@ -21,11 +22,15 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
     const bool configure = mode == BuildMode::Configure;
     setWindowTitle(tr("Build %1").arg(QDir(folder).dirName()));
     setMinimumWidth(540);
-    auto form = new QFormLayout(this);
-    form->setContentsMargins(18, 18, 18, 18);
-    form->setSpacing(10);
+    auto layout = Studio::dialogLayout(this);
+    auto form = Studio::form();
+    layout->addLayout(form);
+    form->addRow(Studio::heading(tr("Build configuration")));
     auto row = new QHBoxLayout;
+    row->setSpacing(8);
     m_Presets = new QComboBox(this);
+    m_Presets->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_Presets->setAccessibleName(tr("Build preset"));
     m_Presets->addItem(tr("Default"));
     m_Presets->addItem(tr("Clean rebuild"), QVariantMap{{"force", true}});
     const auto saved = QSettings().value("build_presets").toMap();
@@ -35,6 +40,9 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
     row->addWidget(m_Presets, 1);
     auto save = new QPushButton(tr("Save as..."), this);
     m_Remove = new QPushButton(tr("Delete"), this);
+    m_Remove->setProperty("destructive", true);
+    save->setAutoDefault(false);
+    m_Remove->setAutoDefault(false);
     row->addWidget(save);
     row->addWidget(m_Remove);
     form->addRow(tr("Preset"), row);
@@ -71,12 +79,13 @@ BuildDialog::BuildDialog(const QString &folder, int apktoolMajor, QWidget *paren
             const auto output = signedBuild ? ApkRecompileWorker::signedOutputPath(folder, arguments(), error)
                                             : ApkRecompileWorker::outputPath(folder, arguments(), error);
             path->setText(error.isEmpty() ? QDir::toNativeSeparators(output) : error);
+            Studio::fieldError(m_Extra, error);
             build->setEnabled(error.isEmpty());
         };
         connect(m_Extra, &QLineEdit::textChanged, this, refresh);
         refresh();
     }
-    form->addRow(buttons);
+    layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::accepted, this, [this, folder] {
         auto last = QSettings().value("project_build_presets").toMap();
         last.insert(folder, m_Presets->currentText());

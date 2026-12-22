@@ -1,3 +1,5 @@
+#include <QLabel>
+#include "studio.h"
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -30,25 +32,29 @@ QString SigningConfigWidget::aliasPassword() const
 
 QLayout *SigningConfigWidget::buildLayout()
 {
-    auto layout = new QFormLayout(this);
-    layout->setSpacing(10);
-    layout->addRow(tr("Keystore"), m_EditKeystore = new QLineEdit(this));
-    QPushButton* browseButton;
-    QPushButton* generateButton;
-    QHBoxLayout* child = new QHBoxLayout();
-    child->addWidget(browseButton = new QPushButton(tr("Browse"), this));
-    connect(browseButton, &QPushButton::pressed, this, &SigningConfigWidget::handleBrowseKeystore);
-    child->addWidget(generateButton = new QPushButton(tr("Generate"), this));
-    connect(generateButton, &QPushButton::pressed, this, &SigningConfigWidget::handleGenerateKeystore);
-    auto empty = new QWidget(this);
-    empty->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
-    child->addWidget(empty);
-    layout->addRow("", child);
+    auto layout = Studio::form();
+    layout->addRow(Studio::heading(tr("Signing credentials")));
+    auto child = new QHBoxLayout;
+    child->setSpacing(8);
+    m_EditKeystore = new QLineEdit(this);
+    m_EditKeystore->setAccessibleName(tr("Keystore"));
+    m_EditKeystore->setPlaceholderText(tr("Default debug key"));
+    child->addWidget(m_EditKeystore, 1);
+    auto browse = new QPushButton(Studio::icon("folder_open"), tr("Browse…"), this);
+    auto generate = new QPushButton(tr("Generate…"), this);
+    for (auto button : {browse, generate}) {
+        button->setAutoDefault(false);
+        child->addWidget(button);
+    }
+    connect(browse, &QPushButton::clicked, this, &SigningConfigWidget::handleBrowseKeystore);
+    connect(generate, &QPushButton::clicked, this, &SigningConfigWidget::handleGenerateKeystore);
+    layout->addRow(tr("Keystore"), child);
     layout->addRow(tr("Keystore password"), m_EditKeystorePassword = new QLineEdit(this));
     m_EditKeystorePassword->setEchoMode(QLineEdit::Password);
     layout->addRow(tr("Alias"), m_EditAlias = new QLineEdit(this));
     layout->addRow(tr("Alias password"), m_EditAliasPassword = new QLineEdit(this));
     m_EditAliasPassword->setEchoMode(QLineEdit::Password);
+    layout->addRow(Studio::heading(tr("APK alignment")));
     layout->addRow(QString(), m_CheckZipalign = new QCheckBox(tr("Align APK before signing"), this));
     QSettings settings;
     m_EditKeystore->setText(settings.value("signing_keystore").toString());
