@@ -18,6 +18,7 @@
 #include "tooltask.h"
 #include <QTextBlock>
 #include <QSignalSpy>
+#include <QFutureWatcher>
 #include <QFile>
 #include <QInputDialog>
 #include <QComboBox>
@@ -189,8 +190,16 @@ private slots:
         QVERIFY(!ResourcePreview::render("<LinearLayout><TextView/></LinearLayout>").isNull());
     }
 
+    void packagePages_data()
+    {
+        QTest::addColumn<bool>("earlySearch");
+        QTest::newRow("while loading") << true;
+        QTest::newRow("after loading") << false;
+    }
+
     void packagePages()
     {
+        QFETCH(bool, earlySearch);
         auto file = QFINDTESTDATA("fixtures/hello/hello.apk");
         QVERIFY(!file.isEmpty());
         QTabWidget tabs;
@@ -199,7 +208,13 @@ private slots:
         pages->select(file,metadata);
         auto contents = tabs.findChild<QTreeWidget *>();
         QVERIFY(contents);
-        QTRY_VERIFY_WITH_TIMEOUT(contents->topLevelItemCount()>0,10000);
+        auto xml = tabs.findChild<QPlainTextEdit *>("Decoded XML");
+        QVERIFY(xml);
+        if (!earlySearch) {
+            QTRY_VERIFY_WITH_TIMEOUT(contents->topLevelItemCount()>0,10000);
+            QTRY_VERIFY_WITH_TIMEOUT(xml->toPlainText().contains("<manifest"),10000);
+        }
+        const auto loading = tabs.findChildren<QFutureWatcherBase *>();
         auto index = [&](const QString &text) {
             for (int i=0;i<tabs.count();++i) if (tabs.tabText(i)==text) return i;
             return -1;
@@ -208,12 +223,26 @@ private slots:
         auto query = tabs.currentWidget()->findChild<QLineEdit *>();
         auto results = tabs.findChild<QTreeView *>("Package matches");
         QVERIFY(query && results);
+        if (earlySearch) {
+            query->setText("no-such-match");
+            query->returnPressed();
+        }
         query->setText("manifest");
         query->returnPressed();
+        if (earlySearch) {
+            // Deliver any independent search completion before the initial load callbacks.
+            for (auto watcher : tabs.findChildren<QFutureWatcherBase *>()) {
+                if (loading.contains(watcher)) continue;
+                watcher->waitForFinished();
+                QCoreApplication::sendPostedEvents(watcher, QEvent::FutureCallOut);
+            }
+        }
         QTRY_VERIFY_WITH_TIMEOUT(results->model()->rowCount()>0,10000);
         results->setCurrentIndex(results->model()->index(0,0));
         emit results->activated(results->currentIndex());
         QCOMPARE(tabs.currentIndex(),index("XML"));
+        QCOMPARE(pages->state().value("xml").toString(), QString("AndroidManifest.xml"));
+        QVERIFY(xml->textCursor().block().text().contains("<manifest"));
         tabs.setCurrentIndex(index("DEX"));
         auto classes = tabs.findChild<QTreeView *>("Classes");
         QTRY_VERIFY_WITH_TIMEOUT(classes->model()->rowCount()>0,10000);

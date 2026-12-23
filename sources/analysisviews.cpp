@@ -28,6 +28,7 @@
 #include <QTimer>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <utility>
 
 namespace ApkAnalysis {
 namespace {
@@ -230,6 +231,7 @@ class Pages final : public QObject, public Inspector {
     QVariantMap pending;
     struct Hit { QString kind, entry, text; int row; };
     QList<Hit> matches;
+    QString pendingQuery;
     std::shared_ptr<std::atomic_bool> cancelled;
 
     void previewEntry(const QString &entry) {
@@ -379,6 +381,46 @@ class Pages final : public QObject, public Inspector {
         });
     }
 
+    // Search the same resource snapshot that backs XML and resource navigation.
+    void runPendingSearch() {
+        if (!res || pendingQuery.isEmpty()) return;
+        const auto text = std::exchange(pendingQuery, {});
+        cancelled = std::make_shared<std::atomic_bool>(false);
+        QStringList entries;
+        for (int i=0; i<dexFiles->count(); ++i) entries << dexFiles->itemText(i);
+        async([file = path,r = res,entries,text,stop = cancelled] {
+            QList<Hit> result;
+            auto full = [&] { return stop->load() || result.size() >= 5000; };
+            auto lines = r->manifest.split('\n');
+            for (int i=0; i<lines.size() && !full(); ++i)
+                if (lines[i].contains(text,Qt::CaseInsensitive)) result << Hit{"XML","AndroidManifest.xml",lines[i].trimmed(),i};
+            for (int i=0; i<r->rows.size() && !full(); ++i) {
+                const auto &v = r->rows[i];
+                auto value = hexId(v.id)+" "+v.type+"/"+v.name+" "+v.value;
+                if (value.contains(text,Qt::CaseInsensitive)) result << Hit{"Resource","resources.arsc",value.left(600),i};
+            }
+            for (const auto &entry : entries) {
+                if (full()) break;
+                auto d = dex(file,entry);
+                for (int i=0; i<d->classes.size() && !full(); ++i) {
+                    auto value = className(d->classes[i]);
+                    if (value.contains(text,Qt::CaseInsensitive)) result << Hit{"Class",entry,value,i};
+                }
+                for (int i=0; i<d->strings.size() && !full(); ++i)
+                    if (d->strings[i].contains(text,Qt::CaseInsensitive)) result << Hit{"String",entry,d->strings[i].left(600),i};
+            }
+            return result;
+        },[this,stop = cancelled](const auto &result) {
+            if (*stop) return;
+            matches = result;
+            hits->items->reset(matches.size(),[this](int i,int col) {
+                auto &h = matches[i];
+                return col == 0 ? h.kind : col == 1 ? h.entry : h.text;
+            });
+            findStatus->setText(matches.size()==5000 ? tr("First 5,000 results. Refine the search.") : tr("%1 results").arg(matches.size()));
+        });
+    }
+
     void findUi() {
         auto layout = page(add("search",tr("Search")));
         query = search(tr("Search manifest, resources, class names and strings in all DEX files"));
@@ -396,44 +438,10 @@ class Pages final : public QObject, public Inspector {
         connect(submit,&QPushButton::clicked,this,[this] {
             if (cancelled) *cancelled = true;
             hits->clear();
-            const auto text = query->text().trimmed();
-            if (text.isEmpty()) { findStatus->setText(tr("Enter a search term.")); return; }
-            cancelled = std::make_shared<std::atomic_bool>(false);
-            QStringList entries;
-            for (int i=0; i<dexFiles->count(); ++i) entries << dexFiles->itemText(i);
+            pendingQuery = query->text().trimmed();
+            if (pendingQuery.isEmpty()) { findStatus->setText(tr("Enter a search term.")); return; }
             findStatus->setText(tr("Searching…"));
-            async([file = path,entries,text,stop = cancelled] {
-                QList<Hit> result;
-                auto full = [&] { return stop->load() || result.size() >= 5000; };
-                auto r = resources(file);
-                auto lines = r->manifest.split('\n');
-                for (int i=0; i<lines.size() && !full(); ++i)
-                    if (lines[i].contains(text,Qt::CaseInsensitive)) result << Hit{"XML","AndroidManifest.xml",lines[i].trimmed(),i};
-                for (int i=0; i<r->rows.size() && !full(); ++i) {
-                    const auto &v = r->rows[i];
-                    auto value = hexId(v.id)+" "+v.type+"/"+v.name+" "+v.value;
-                    if (value.contains(text,Qt::CaseInsensitive)) result << Hit{"Resource","resources.arsc",value.left(600),i};
-                }
-                for (const auto &entry : entries) {
-                    if (full()) break;
-                    auto d = dex(file,entry);
-                    for (int i=0; i<d->classes.size() && !full(); ++i) {
-                        auto value = className(d->classes[i]);
-                        if (value.contains(text,Qt::CaseInsensitive)) result << Hit{"Class",entry,value,i};
-                    }
-                    for (int i=0; i<d->strings.size() && !full(); ++i)
-                        if (d->strings[i].contains(text,Qt::CaseInsensitive)) result << Hit{"String",entry,d->strings[i].left(600),i};
-                }
-                return result;
-            },[this,stop = cancelled](const auto &result) {
-                if (*stop) return;
-                matches = result;
-                hits->items->reset(matches.size(),[this](int i,int col) {
-                    auto &h = matches[i];
-                    return col == 0 ? h.kind : col == 1 ? h.entry : h.text;
-                });
-                findStatus->setText(matches.size()==5000 ? tr("First 5,000 results. Refine the search.") : tr("%1 results").arg(matches.size()));
-            });
+            runPendingSearch();
         });
         connect(hits,&QTreeView::activated,this,[this] {
             if (hits->row()<0) return;
@@ -868,6 +876,7 @@ public:
         resourceState.clear();
         archiveState.clear();
         matches.clear();
+        pendingQuery.clear();
         if (cancelled) *cancelled = true;
         hits->clear();
         query->clear();
@@ -912,6 +921,7 @@ public:
             if (!res->error.isEmpty()) {
                 resourceStatus->setText(res->error);
                 xml->setPlainText(res->error);
+                runPendingSearch(); // DEX results are still available.
                 return;
             }
             {
@@ -937,6 +947,7 @@ public:
                 values->verticalScrollBar()->setValue(resourceState.value(values->objectName()).toInt());
                 resourceState.clear();
             }
+            runPendingSearch();
         });
     }
 };
