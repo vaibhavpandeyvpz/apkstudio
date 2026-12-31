@@ -18,12 +18,14 @@ Open the DMG and drag **APK Studio** into **Applications**. Launch it from there
 
 ## Linux
 
-Save the AppImage, mark it executable in your file manager and open it. In a terminal, substitute the name of the downloaded file in both commands.
+Download the `.AppImage` file, mark it executable in your file manager and open it. In a terminal, replace the example filename with the one you downloaded.
 
 ```sh
-chmod +x ApkStudio-Linux-x64.AppImage
-./ApkStudio-Linux-x64.AppImage
+chmod +x ApkStudio-VERSION-x86_64.AppImage
+./ApkStudio-VERSION-x86_64.AppImage
 ```
+
+For releases with a matching `.zsync` file, you can use [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) to update the installed AppImage. The updater fetches the `.zsync` file for you.
 
 ## Set up tools
 

@@ -202,17 +202,25 @@ jobs:
           chmod +x AppDir/usr/bin/apkstudio
 
       - name: Create AppImage with linuxdeploy
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          LDAI_UPDATE_INFORMATION: "gh-releases-zsync|vaibhavpandeyvpz|apkstudio|latest|ApkStudio-*-x86_64.AppImage.zsync"
         run: |
-          export APPIMAGE_EXTRACT_AND_RUN=1
-          export OUTPUT=ApkStudio-Linux-x64.AppImage
+          export LDAI_OUTPUT="ApkStudio-${TAG#v}-x86_64.AppImage"
           export QTDIR=${{ env.QT_ROOT_DIR }}
-          ./linuxdeploy-x86_64.AppImage --appdir AppDir --executable AppDir/usr/bin/apkstudio --desktop-file AppDir/usr/share/applications/apkstudio.desktop --icon-file AppDir/apkstudio.png --plugin qt --output appimage
+          APPIMAGE_EXTRACT_AND_RUN=1 ./linuxdeploy-x86_64.AppImage --appdir AppDir --executable AppDir/usr/bin/apkstudio --desktop-file AppDir/usr/share/applications/apkstudio.desktop --icon-file AppDir/apkstudio.png --plugin qt --output appimage
+          test "$("./$LDAI_OUTPUT" --appimage-updateinformation)" = "$LDAI_UPDATE_INFORMATION"
+          test -s "$LDAI_OUTPUT.zsync"
+          grep -aFx "Filename: $LDAI_OUTPUT" "$LDAI_OUTPUT.zsync"
+          grep -aFx "URL: $LDAI_OUTPUT" "$LDAI_OUTPUT.zsync"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ApkStudio-Linux-x64
-          path: ApkStudio*.AppImage
+          path: |
+            ApkStudio-*-x86_64.AppImage
+            ApkStudio-*-x86_64.AppImage.zsync
           if-no-files-found: error
           retention-days: 30
 
@@ -428,5 +436,6 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/ApkStudio-Windows-x64.zip
-            dist/ApkStudio*.AppImage
+            dist/ApkStudio-*-x86_64.AppImage
+            dist/ApkStudio-*-x86_64.AppImage.zsync
             dist/ApkStudio-macOS-*.dmg

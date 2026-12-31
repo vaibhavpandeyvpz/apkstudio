@@ -8,7 +8,7 @@ Probe the user's installation with help. Replace example paths with the actual e
 | --- | --- |
 | Windows PowerShell, extracted ZIP | `& 'C:\Tools\APK Studio\ApkStudio-cli.exe' --help` |
 | macOS, installed app | `"/Applications/APK Studio.app/Contents/MacOS/ApkStudio" --cli --help` |
-| Linux, executable AppImage | `./ApkStudio-Linux-x64.AppImage --cli --help` |
+| Linux, executable AppImage | `./ApkStudio-VERSION-x86_64.AppImage --cli --help` |
 | Unix build from source | `./build/bin/ApkStudio --cli --help` |
 
 The Windows console executable takes the command directly. On Linux and macOS put `--cli` first. In the recipes below, prepend the corresponding executable and prefix to **each** command.
@@ -29,7 +29,7 @@ if ($report.validation) { Write-Warning $report.validation }
 ```
 
 ```sh
-studio='./ApkStudio-Linux-x64.AppImage'
+studio='./ApkStudio-VERSION-x86_64.AppImage'
 "$studio" --cli inspect "./Studio Hello.apk"
 ```
 
