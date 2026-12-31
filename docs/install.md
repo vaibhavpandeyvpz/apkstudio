@@ -3,26 +3,85 @@ layout: guide
 title: "Installation"
 section: Getting started
 order: 1
-description: "Download APK Studio for Windows, macOS or Linux and set up the tools you need."
+description: "Install APK Studio with WinGet, Chocolatey, Homebrew or APT, or download the app directly."
 ---
 
-[Download the latest release](https://github.com/vaibhavpandeyvpz/apkstudio/releases/latest) and choose the file for your system under **Assets**. Check the architecture in the filename. The source archives are for [building from source](source.html).
+Choose one method for your system. For direct downloads, select the file for your platform under **Assets** on the [latest release](https://github.com/vaibhavpandeyvpz/apkstudio/releases/latest). The source archives are for [building from source](source.html).
 
 ## Windows
+
+On Windows x64, use WinGet or Chocolatey, or download the ZIP.
+
+### WinGet
+
+```powershell
+winget install --exact --id VaibhavPandey.APKStudio
+```
+
+### Chocolatey
+
+Open PowerShell as administrator and run the install command.
+
+```powershell
+choco install apkstudio
+```
+
+### Portable ZIP
 
 Extract the entire Windows ZIP into a folder you can keep. Start `ApkStudio.exe` from that folder. Keep the DLLs and plugin folders beside it.
 
 ## macOS
 
-Open the DMG and drag **APK Studio** into **Applications**. Launch it from there before setting file associations.
+On Apple silicon, install with Homebrew.
+
+```sh
+brew install --cask vaibhavpandeyvpz/tap/apk-studio
+```
+
+For a direct install, open the DMG and drag **APK Studio** into **Applications**. Launch it from there before setting file associations.
 
 ## Linux
+
+Linux packages support x64 (amd64). Choose one APT source to get updates through your system's package manager, or use the standalone AppImage.
+
+### Debian and Ubuntu
+
+Add the [signed APT repository](https://github.com/vaibhavpandeyvpz/packages#debian-and-ubuntu) once. This checks the signing key and limits its use to this repository. If you already added it for Hooman, skip to the install command.
+
+```sh
+base=https://github.com/vaibhavpandeyvpz/packages/releases/download/apt
+key=$(mktemp) &&
+  curl -fsSL "$base/vaibhavpandey.gpg" -o "$key" &&
+  echo "a266d564444e3f875f4defa54632d02b8096084b312ffafb15b484225f79d822  $key" | sha256sum -c - &&
+  sudo install -Dm644 "$key" /etc/apt/keyrings/vaibhavpandey.gpg &&
+  rm -f "$key" &&
+  echo "deb [signed-by=/etc/apt/keyrings/vaibhavpandey.gpg] $base ./" | sudo tee /etc/apt/sources.list.d/vaibhavpandey.list &&
+  sudo apt update
+```
+
+Install APK Studio.
+
+```sh
+sudo apt install apkstudio
+```
+
+### Ubuntu 26.04 PPA
+
+On Ubuntu 26.04, you can use the [APK Studio PPA](https://launchpad.net/~vaibhavpandeyvpz/+archive/ubuntu/apkstudio) instead of the shared repository.
+
+```sh
+sudo add-apt-repository ppa:vaibhavpandeyvpz/apkstudio
+sudo apt update
+sudo apt install apkstudio
+```
+
+### AppImage
 
 Download the `.AppImage` file, mark it executable in your file manager and open it. In a terminal, replace the example filename with the one you downloaded.
 
 ```sh
-chmod +x ApkStudio-VERSION-x86_64.AppImage
-./ApkStudio-VERSION-x86_64.AppImage
+chmod +x ApkStudio-Linux-x64.AppImage
+./ApkStudio-Linux-x64.AppImage
 ```
 
 For releases with a matching `.zsync` file, you can use [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) to update the installed AppImage. The updater fetches the `.zsync` file for you.

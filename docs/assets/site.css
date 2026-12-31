@@ -88,6 +88,8 @@ footer span { margin-right: auto; }
 .actions svg, .directory-title svg { width: 18px; }
 .platforms { font-size: 14px; color: #b4c6be; }
 .platforms span { margin-inline: 6px; }
+.platforms a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #b4c6be80; }
+.platforms a:hover { color: var(--mint); }
 .preview { display: block; filter: drop-shadow(0 20px 24px #0004); cursor: zoom-in; }
 .preview img { width: 100%; height: auto; display: block; }
 .directory { padding-block: 48px 62px; }
@@ -120,6 +122,7 @@ footer span { margin-right: auto; }
 article { color: var(--text); line-height: 1.75; overflow-wrap: anywhere; }
 article > * { margin: 0 0 1.15em; }
 article h2 { color: var(--ink); font-size: 25px; margin: 38px 0 16px; }
+article h3 { color: var(--ink); font-size: 19px; margin: 26px 0 12px; }
 article strong { color: var(--ink); font-weight: 620; }
 article a { color: var(--green); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 article a:hover { text-decoration-thickness: 2px; }
