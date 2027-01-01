@@ -24,6 +24,7 @@ Choose a [direct download](https://github.com/vaibhavpandeyvpz/apkstudio/release
 | Platform | Direct download | Install with a package manager |
 | --- | --- | --- |
 | Windows x64 | Extract the ZIP and run `ApkStudio.exe`. | `winget install --exact --id VaibhavPandey.APKStudio` or `choco install apkstudio` |
+| Windows on Arm | Extract the `arm64` ZIP and run `ApkStudio.exe`. | |
 | macOS on Apple silicon | Open the DMG and drag APK Studio into Applications. | `brew install --cask vaibhavpandeyvpz/tap/apk-studio` |
 | Linux x64 | Mark the AppImage executable and open it. | Add the [signed APT repository](https://vaibhavpandey.com/apkstudio/install.html#debian-and-ubuntu) or the [Ubuntu 26.04 PPA](https://vaibhavpandey.com/apkstudio/install.html#ubuntu-2604-ppa), then run `sudo apt install apkstudio`. |
 

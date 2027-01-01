@@ -10,7 +10,7 @@ Choose one method for your system. For direct downloads, select the file for you
 
 ## Windows
 
-On Windows x64, use WinGet or Chocolatey, or download the ZIP.
+On Windows x64, use WinGet or Chocolatey, or download the ZIP. On Windows on Arm, download the `arm64` ZIP.
 
 ### WinGet
 

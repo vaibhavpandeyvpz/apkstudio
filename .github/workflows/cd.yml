@@ -48,9 +48,19 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
   build-windows:
-    name: Build Windows
+    name: Build Windows (${{ matrix.arch }})
     needs: prepare
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
+    # A failed arm64 build leaves its ZIP out of the release.
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: windows-latest
+          - arch: arm64
+            os: windows-11-arm
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -94,6 +104,13 @@ jobs:
           Write-Host "Found executable at: $ExePath"
           windeployqt --release $ExePath
 
+      - name: Add Visual C++ runtime
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $VsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Copy-Item "$VsPath\VC\Redist\MSVC\*\arm64\Microsoft.VC*.CRT\*.dll" build\bin\Release -ErrorAction Stop
+
       - name: Create archive
         shell: pwsh
         run: |
@@ -109,13 +126,13 @@ jobs:
           }
 
           Write-Host "Creating archive from: $SourceDir"
-          Compress-Archive -Path "$SourceDir\*" -DestinationPath ApkStudio-Windows-x64.zip
+          Compress-Archive -Path "$SourceDir\*" -DestinationPath ApkStudio-Windows-${{ matrix.arch }}.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ApkStudio-Windows-x64
-          path: ApkStudio-Windows-x64.zip
+          name: ApkStudio-Windows-${{ matrix.arch }}
+          path: ApkStudio-Windows-${{ matrix.arch }}.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -435,7 +452,7 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            dist/ApkStudio-Windows-x64.zip
+            dist/ApkStudio-Windows-*.zip
             dist/ApkStudio-*-x86_64.AppImage
             dist/ApkStudio-*-x86_64.AppImage.zsync
             dist/ApkStudio-macOS-*.dmg
